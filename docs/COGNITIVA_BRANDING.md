@@ -281,3 +281,13 @@ Também foi protegido `uninstall_cert()`, que invoca uma API nativa responsável
 A verificação preventiva `scripts/verify_cognitiva_msi_safety.py` passou a exigir as duas restrições. **Limitação:** a disponibilidade efetiva de SAS continua dependente da política configurada pelo administrador do Windows e dos controles de segurança do sistema; não é realizado qualquer contorno. Certificados exclusivos Cognitiva ainda requerem implementação de ciclo de vida próprio. MSI/EXE definitivos permanecem bloqueados e não foram compilados ou homologados.
 
 - 2026-12-01: isolado o envio de SAS por política preexistente e bloqueada a exclusão dos certificados de teste RustDesk no perfil Cognitiva.
+
+## Windows: validação comum de propriedade antes de ações administrativas
+
+A proteção de desinstalação estava concentrada em `get_uninstall()`, mas `run_before_uninstall()` e `update_me()` geravam ou executavam comandos sobre serviço e arquivos sem exigir a mesma validação. Em `src/platform/windows.rs`, a checagem foi centralizada em `verify_cognitiva_own_installation()` (somente com a feature `cognitiva-remote` e nome técnico `CognitivaRemote`). A função exige `InstallLocation` registrado na instalação do próprio produto, diretório final denominado `CognitivaRemote` e a existência de `CognitivaRemote.exe` nesse diretório. Para outras identidades, preserva-se o caminho anterior.
+
+Os pontos `get_uninstall()`, `run_before_uninstall()` e `update_me()` agora consultam essa função antes da preparação de comandos destrutivos. As entradas independentes `install_service()` e `uninstall_service()` também recusam a ação sem a instalação própria registrada. A primeira instalação EXE continua podendo avançar sem desinstalar uma versão Cognitiva inexistente, conforme proteção anterior.
+
+O preflight `scripts/verify_cognitiva_msi_safety.py` inspeciona a presença dessas chamadas nos cinco pontos. **Limite de segurança:** checar nomes e presença de arquivos não comprova a posse criptográfica, não elimina riscos de substituição de caminhos por junções/reparse points e não equivale à homologação de instalação/desinstalação. O instalador permanece bloqueado e não foi compilado.
+
+- 2026-12-01: centralizada a validação da instalação Cognitiva e aplicada às operações de atualização, pré-desinstalação, remoção e instalação de serviço.
