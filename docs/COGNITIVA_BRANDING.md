@@ -383,3 +383,13 @@ A inspeção **não apaga, substitui, reinicia serviços, atualiza metadados nem
 **Pendências:** o diagnóstico é registrado em logs, não representa recuperação automática nem rollback. Quando há arquivos inconsistentes, a reparação exige uma atualização controlada com origem válida e homologada. A verificação poderá ser custosa em pacotes grandes, pois calcula hashes durante inicializações com atualização pendente. É necessário validar comportamento, permissões, desempenho e comunicação ao usuário durante homologação. Nenhum build ou teste Windows foi executado nesta etapa.
 
 - 2026-12-01: incluído diagnóstico somente de leitura de `UpdatePending` na inicialização e recusa de valores persistentes inesperados durante novas tentativas de atualização.
+
+## Windows EXE: recuperação controlada e normalização do executável no manifesto
+
+Ao revisar a recuperação por nova tentativa, foi identificada uma incompatibilidade entre o manifesto e o instalador EXE: `rename_exe_cmd()` pode renomear o executável da distribuição de origem para `CognitivaRemote.exe`, mas o manifesto era gerado com o nome da origem. Por isso, a conferência pós-instalação ou pós-atualização poderia falhar mesmo quando o executável foi copiado e renomeado corretamente.
+
+A geração `build_source_manifest(source_dir, source_exe)` agora exige que o executável de origem seja um arquivo regular, sem redirecionamento, situado diretamente no diretório de origem do pacote. Se o nome de origem for diferente de `CognitivaRemote.exe`, o registro correspondente no manifesto utiliza o nome **de destino**. Colisões de caminhos resultantes, inclusive apenas por diferenças de maiúsculas/minúsculas, bloqueiam a preparação do manifesto antes da atualização. Ambos os caminhos `install_me()` e `update_me()` fornecem explicitamente o executável de origem. Os hashes são calculados a partir dos bytes reais desse arquivo.
+
+A correção viabiliza uma nova tentativa de atualização com pacote corretamente identificado sem desabilitar `UpdatePending`, sem ignorar falhas de integridade e sem modificar o RustDesk OSS. **Não foi implementado rollback nem exclusão de resíduos nesta etapa.** Uma atualização parcial exige nova tentativa com pacote válido e supervisão; o marcador só é removido depois das verificações e da gravação da versão. O preflight estático foi atualizado, mas compilação e homologação Windows permanecem pendentes.
+
+- 2026-12-01: corrigido o mapeamento do executável renomeado no manifesto da instalação/atualização Cognitiva, com rejeição de colisões de caminhos antes da execução.
