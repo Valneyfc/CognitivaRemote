@@ -4,7 +4,13 @@ project(rustdesk LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "rustdesk")
+# Opt-in Cognitiva runtime profile. The Rust core must be built with the
+# matching Cargo feature (see build.py) before this EXE can be launched.
+if(DEFINED ENV{COGNITIVA_REMOTE_BUILD} AND "$ENV{COGNITIVA_REMOTE_BUILD}" STREQUAL "1")
+  set(BINARY_NAME "CognitivaRemote")
+else()
+  set(BINARY_NAME "rustdesk")
+endif()
 
 # Explicitly opt into modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
