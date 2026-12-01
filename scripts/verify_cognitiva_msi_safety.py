@@ -137,7 +137,8 @@ def blockers(root: Path) -> list[str]:
     # SHA-256 verification, or version metadata write fails. Retries must be
     # visible, and only the final successful registry commit may clear it.
     if not (
-        'get_reg_of(&subkey, "UpdatePending") == "1"' in update_body
+        'match get_reg_of(&subkey, "UpdatePending").as_str()' in update_body
+        and 'Cognitiva Remote update blocked: unexpected persisted update state' in update_body
         and 'let begin_update_marker =' in update_body
         and 'reg add {subkey} /f /v UpdatePending /t REG_SZ /d 1 || exit /b 26' in update_body
         and '{begin_update_marker}' in update_body
@@ -149,6 +150,30 @@ def blockers(root: Path) -> list[str]:
             < update_body.find('reg delete {subkey} /v UpdatePending /f')
     ):
         problems.append("Cognitiva update pending marker is not reliably preserved on failure")
+
+    # At each Windows startup, inspect interrupted updates in read-only mode:
+    # check the owned install record and its SHA-256 payload before logging
+    # either a consistent-but-uncommitted state or an integrity failure.
+    inspect_start = windows.find("fn inspect_cognitiva_pending_update()")
+    inspect_end = windows.find("pub fn bootstrap() -> bool {", inspect_start)
+    inspect_body = (
+        windows[inspect_start:inspect_end]
+        if inspect_start >= 0 and inspect_end > inspect_start else ""
+    )
+    if not (
+        'inspect_cognitiva_pending_update();' in windows
+        and 'if crate::get_app_name() != "CognitivaRemote"' in inspect_body
+        and 'get_reg_of(&subkey, "UpdatePending")' in inspect_body
+        and 'if marker.is_empty()' in inspect_body
+        and 'if marker != "1"' in inspect_body
+        and 'verify_cognitiva_own_installation()' in inspect_body
+        and 'ownership_manifest::verify_installed_payload(' in inspect_body
+        and 'registry version commit remains unconfirmed' in inspect_body
+        and 'pending update payload is not verified' in inspect_body
+        and 'std::fs::remove_file' not in inspect_body
+        and 'std::fs::remove_dir_all' not in inspect_body
+    ):
+        problems.append("Cognitiva startup does not safely diagnose interrupted EXE updates")
 
     # XCOPY /C silently ignores errors. For the Cognitiva distribution
     # copying a payload, broker or renamed EXE must exit with a nonzero code;
