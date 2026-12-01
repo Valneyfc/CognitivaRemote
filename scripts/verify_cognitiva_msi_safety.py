@@ -45,12 +45,14 @@ def blockers(root: Path) -> list[str]:
         "Product.Registry.RemoveLegacyUninstall32",
     ):
         component = re.search(
-            rf'<Component\\b[^>]*\\bId="{re.escape(component_id)}"[^>]*>',
+            rf'<Component\b[^>]*\bId="{re.escape(component_id)}"[^>]*>',
             regs_wxs,
         )
         if not component or (
-            '$(var.Product)' not in component.group(0)
-            or 'CognitivaRemote' not in component.group(0)
+            not re.search(
+                r'Condition="[^"]*\$\(var\.Product\)[^"]*&lt;&gt;[^"]*CognitivaRemote',
+                component.group(0),
+            )
         ):
             problems.append(f"Unscoped MSI legacy registry deletion: {component_id}")
 
@@ -72,7 +74,11 @@ def blockers(root: Path) -> list[str]:
             rf'<Custom Action="{re.escape(action)}"[^>]*Condition="([^"]+)"',
             msi,
         )
-        if not match or '$(var.Product)' not in match.group(1):
+        if not match or not (
+            '$(var.Product)' in match.group(1)
+            and '&lt;&gt;' in match.group(1)
+            and 'CognitivaRemote' in match.group(1)
+        ):
             problems.append(f"Unscoped MSI generated-file cleanup: {action}")
 
     # Re-running the WiX preprocessor must not produce different component
@@ -104,7 +110,11 @@ def blockers(root: Path) -> list[str]:
             rf'<Custom Action="{re.escape(action)}"[^>]*Condition="([^"]+)"',
             msi,
         )
-        if not match or '$(var.Product)' not in match.group(1):
+        if not match or not (
+            '$(var.Product)' in match.group(1)
+            and '&lt;&gt;' in match.group(1)
+            and 'CognitivaRemote' in match.group(1)
+        ):
             problems.append(f"Shared MSI action {action} is not scoped away from Cognitiva")
     if not (
         'Name="$(var.ProductDisplayName)"' in package_wxs
