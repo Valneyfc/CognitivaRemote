@@ -81,7 +81,12 @@ def make_parser():
         help='Connection type, e.g. "incoming", "outgoing". Default is empty, means incoming-outgoing',
     )
     parser.add_argument(
-        "--app-name", type=str, default="RustDesk", help="The app name."
+        "--app-name", type=str, default="RustDesk",
+        help="Technical identity: executable, service and registry name."
+    )
+    parser.add_argument(
+        "--display-name", type=str, default=None,
+        help="Display-only name in Windows Programs and Features; defaults to --app-name."
     )
     parser.add_argument(
         "-v", "--version", type=str, default="", help="The app version."
@@ -250,12 +255,16 @@ def gen_pre_vars(args, dist_dir):
         broker_executable_stem = re.sub(r"[^a-z0-9]", "", app_name.lower())
         if not broker_executable_stem:
             raise ValueError("Invalid product broker executable stem")
+        display_name = args.display_name if args.display_name is not None else args.app_name
+        if not display_name or any(char in display_name for char in '<>&"'):
+            raise ValueError("Invalid display name for WiX XML")
 
         indent = g_indent_unit * 1
         to_insert_lines = [
             f'{indent}<?define Version="{g_version}" ?>\n',
             f'{indent}<?define Manufacturer="{args.manufacturer}" ?>\n',
             f'{indent}<?define Product="{args.app_name}" ?>\n',
+            f'{indent}<?define ProductDisplayName="{display_name}" ?>\n',
             f'{indent}<?define Description="{args.app_name} Installer" ?>\n',
             f'{indent}<?define ProductLower="{args.app_name.lower()}" ?>\n',
             f'{indent}<?define BrokerExecutableStem="{broker_executable_stem}" ?>\n',
@@ -552,6 +561,17 @@ if __name__ == "__main__":
     # contains shared install/service identities and is NOT ready to coexist.
     normalized_product = re.sub(r"[^a-z0-9]", "", app_name.lower())
     if normalized_product == "cognitivaremote":
+        if app_name != "CognitivaRemote":
+            parser.error(
+                "The Cognitiva MSI requires --app-name CognitivaRemote "
+                "(no spaces); use --display-name 'Cognitiva Remote' for UI."
+            )
+        if args.display_name not in (None, "Cognitiva Remote"):
+            parser.error("The Cognitiva MSI display name must be 'Cognitiva Remote'")
+        if args.manufacturer != "Cognitiva Software":
+            parser.error(
+                "The Cognitiva MSI requires --manufacturer 'Cognitiva Software'"
+            )
         root = Path(__file__).resolve().parents[2]
         preflight = root / "scripts" / "verify_cognitiva_msi_safety.py"
         result = subprocess.run(
