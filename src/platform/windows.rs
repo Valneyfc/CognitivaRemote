@@ -1247,6 +1247,18 @@ pub fn portable_service_logon_helper_paths() -> Option<(PathBuf, PathBuf)> {
     // If users report redirected/non-standard LocalAppData issues, switch to:
     // `BaseDirs::new()?.data_local_dir()` for Known Folder-based resolution.
     let user_dir = hbb_common::directories_next::UserDirs::new()?;
+    // Preserve the historic helper location for upstream RustDesk, while
+    // keeping the optional Cognitiva distribution out of that directory.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        let dir = user_dir
+            .home_dir()
+            .join("AppData")
+            .join("Local")
+            .join("cognitivaremote-sciter");
+        let dst = dir.join("CognitivaRemote.exe");
+        return Some((dir, dst));
+    }
     let dir = user_dir
         .home_dir()
         .join("AppData")
@@ -2101,6 +2113,14 @@ fn get_public_base_dir() -> PathBuf {
 
 #[inline]
 pub fn get_custom_client_staging_dir() -> PathBuf {
+    // Keep staging files for a Cognitiva distribution separate from upstream
+    // RustDesk; legacy/custom-client behavior is not changed.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        return get_public_base_dir()
+            .join("CognitivaRemote")
+            .join("CognitivaRemoteCustomClientStaging");
+    }
     get_public_base_dir()
         .join("RustDesk")
         .join("RustDeskCustomClientStaging")
