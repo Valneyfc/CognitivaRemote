@@ -108,6 +108,28 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva installed payload SHA-256 verification is not integrated")
 
+    # The EXE updater must stage a NEW manifest, copy it after payload files
+    # and only then write version metadata. MSI upgrades remain a separate path.
+    update_start = windows.find("pub fn update_me(debug: bool) -> ResultType<()> {")
+    update_end = windows.find("fn normalize_msi_product_code(", update_start)
+    update_body = (
+        windows[update_start:update_end]
+        if update_start >= 0 and update_end > update_start else ""
+    )
+    if not (
+        'is_msi != Some(false)' in update_body
+        and 'ownership_manifest::build_source_manifest(source_dir)?' in update_body
+        and 'installer_files::ProtectedInstallFile::new(&staging_path, &bytes)?' in update_body
+        and 'let copy_update_manifest = if let Some(file)' in update_body
+        and 'ownership_manifest::MANIFEST_FILE' in update_body
+        and 'let update_files = update_manifest_file.into_iter().collect::<Vec<_>>();' in update_body
+        and 'files: update_files' in update_body
+        and 'ownership_manifest::verify_installed_payload(' in update_body
+        and update_body.find('{copy_exe}') < update_body.find('{copy_update_manifest}')
+        < update_body.find('{reg_cmd}')
+    ):
+        problems.append("Cognitiva EXE updater does not safely refresh its payload manifest")
+
     # XCOPY does not record payload ownership. The Cognitiva uninstall can
     # inventory residues, but must not delete unproven files or follow links.
     inventory_start = windows.find("fn inventory_cognitiva_residual_files()")
