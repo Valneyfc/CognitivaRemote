@@ -2020,7 +2020,10 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_path) = exe.to_str() {
             uninstall_cert_cmd = format!("\"{}\" --uninstall-cert", exe_path);
-            if uninstall_printer {
+            if uninstall_printer
+                && !(cfg!(feature = "cognitiva-remote")
+                    && crate::get_app_name() == "CognitivaRemote")
+            {
                 uninstall_printer_cmd = format!("\"{}\" --uninstall-remote-printer", &exe_path);
             }
         }
@@ -3778,18 +3781,16 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
     let is_printer_installed = remote_printer::is_rd_printer_installed(&app_name).unwrap_or(false);
     // Do nothing if the printer is not installed or failed to query if the printer is installed.
     let (uninstall_printer_cmd, install_printer_cmd) =
-        if cfg!(feature = "cognitiva-remote")
-            && app_name == "CognitivaRemote"
-        {
+        if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
             ("".to_owned(), "".to_owned())
         } else if is_printer_installed {
-        (
-            format!("\"{}\" --uninstall-remote-printer", &src_exe),
-            format!("\"{}\" --install-remote-printer", &src_exe),
-        )
-    } else {
-        ("".to_owned(), "".to_owned())
-    };
+            (
+                format!("\"{}\" --uninstall-remote-printer", &src_exe),
+                format!("\"{}\" --install-remote-printer", &src_exe),
+            )
+        } else {
+            ("".to_owned(), "".to_owned())
+        };
 
     // We do not try to remove all files in the old version.
     // Because I don't know whether additional files will be installed here after installation, such as drivers.
