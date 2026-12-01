@@ -66,6 +66,35 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Generated MSI payload components do not have stable GUIDs")
 
+    # Direct administrative CLI entrypoints can run independently of the MSI
+    # or EXE installation scripts; block all shared driver changes at dispatch.
+    for option in (
+        "--install-idd",
+        "--uninstall-amyuni-idd",
+        "--install-remote-printer",
+        "--uninstall-remote-printer",
+    ):
+        start = core.find(f'args[0] == "{option}"')
+        if start < 0 or not all(
+            item in core[start:start + 510]
+            for item in (
+                'feature = "cognitiva-remote"',
+                'crate::get_app_name() == "CognitivaRemote"',
+                'return None;',
+            )
+        ):
+            problems.append(f"Unprotected Cognitiva shared-driver CLI: {option}")
+
+    if not (
+        'let set_sas_policy = if cfg!(feature = "cognitiva-remote")' in windows
+        and '{set_sas_policy}' in windows
+        and 'uninstall_amyuni_idd=if cfg!(feature = "cognitiva-remote")' in windows
+        and 'if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote"' in windows
+        and 'if uninstall_printer' in windows
+        and '&& !(cfg!(feature = "cognitiva-remote")' in windows
+    ):
+        problems.append("Cognitiva EXE install/update/uninstall still changes shared drivers or SAS policy")
+
     # The Windows EXE installation path must be safe on first installation;
     # unlike upgrades, no own uninstall registry entry exists yet. The EXE
     # must also avoid installing or removing an upstream shared printer driver.
