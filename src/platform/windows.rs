@@ -4109,6 +4109,12 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
             .parent()
             .ok_or_else(|| anyhow!("Cognitiva updater source has no parent directory"))?;
         let bytes = ownership_manifest::build_source_manifest(source_dir, std::path::Path::new(&src_exe))?;
+        // Fail before stopping the service or touching registry state if the
+        // destination contains a redirected or conflicting payload entry.
+        ownership_manifest::preflight_update_destination(
+            std::path::Path::new(&path),
+            &bytes,
+        )?;
         let staging_path = installer_handoff::directory::path()?.with_extension("json");
         Some(installer_files::ProtectedInstallFile::new(&staging_path, &bytes)?)
     } else {
