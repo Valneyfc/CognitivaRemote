@@ -1975,6 +1975,8 @@ pub fn run_after_install() -> ResultType<()> {
 }
 
 pub fn run_before_uninstall() -> ResultType<()> {
+    #[cfg(feature = "cognitiva-remote")]
+    verify_cognitiva_own_installation()?;
     run_cmds(get_before_uninstall(true)?, true, "before_install")
 }
 
@@ -2014,27 +2016,31 @@ fn get_before_uninstall(kill_self: bool) -> ResultType<String> {
 /// The `uninstall_printer` parameter determines whether the command to uninstall the remote printer
 /// is included in the generated uninstall script. If `uninstall_printer` is `false`, the printer
 /// related command is omitted from the script.
-fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String> {
-    // Refuse destructive cleanup in the Cognitiva preview unless the
-    // application's own install entry explicitly exists. Otherwise the
-    // fallback path could target unrelated files or a previous RustDesk
-    // installation. This does not authorize installation or MSI packaging.
-    #[cfg(feature = "cognitiva-remote")]
-    if crate::get_app_name() == "CognitivaRemote" {
-        let key = get_valid_subkey();
-        let installed_location = get_reg_of(&key, "InstallLocation");
-        if installed_location.is_empty() {
-            bail!("Cognitiva Remote uninstall blocked: no own installation record");
-        }
-        let expected_name = std::ffi::OsStr::new("CognitivaRemote");
-        let install_dir = std::path::Path::new(installed_location.trim_end_matches('\\'));
-        if install_dir.file_name() != Some(expected_name) {
-            bail!("Cognitiva Remote uninstall blocked: unexpected installation directory");
-        }
-        if !install_dir.join("CognitivaRemote.exe").is_file() {
-            bail!("Cognitiva Remote uninstall blocked: expected executable not found");
-        }
+#[cfg(feature = "cognitiva-remote")]
+fn verify_cognitiva_own_installation() -> ResultType<()> {
+    if crate::get_app_name() != "CognitivaRemote" {
+        return Ok(());
     }
+    let key = get_valid_subkey();
+    let installed_location = get_reg_of(&key, "InstallLocation");
+    if installed_location.is_empty() {
+        bail!("Cognitiva Remote uninstall blocked: no own installation record");
+    }
+    let install_dir = std::path::Path::new(installed_location.trim_end_matches('\\'));
+    if install_dir.file_name() != Some(std::ffi::OsStr::new("CognitivaRemote")) {
+        bail!("Cognitiva Remote uninstall blocked: unexpected installation directory");
+    }
+    if !install_dir.join("CognitivaRemote.exe").is_file() {
+        bail!("Cognitiva Remote uninstall blocked: expected executable not found");
+    }
+    Ok(())
+}
+
+fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String> {
+    // A common verification is reused by uninstall, service removal and
+    // explicit updates so no administrative entrypoint skips ownership checks.
+    #[cfg(feature = "cognitiva-remote")]
+    verify_cognitiva_own_installation()?;
     let (subkey, path, start_menu, _) = get_install_info();
     let installer_state = get_windows_installer_state(&subkey)?;
     if let Some(product_code) = get_msi_product_code(&subkey, installer_state)? {
@@ -3692,6 +3698,8 @@ fn get_directory_size_kb(path: &str) -> u64 {
 }
 
 pub fn update_me(debug: bool) -> ResultType<()> {
+    #[cfg(feature = "cognitiva-remote")]
+    verify_cognitiva_own_installation()?;
     let app_name = crate::get_app_name();
     let src_exe = std::env::current_exe()?.to_string_lossy().to_string();
     let (subkey, path, _, exe) = get_install_info();
