@@ -244,6 +244,12 @@ def put_app_exe_on_media2():
 def gen_pre_vars(args, dist_dir):
     def func(lines, index_start):
         upgrade_code = uuid.uuid5(uuid.NAMESPACE_OID, app_name + ".exe")
+        # Do not target the upstream RustDesk broker when customizing the MSI.
+        # Product names may contain spaces, but Windows process names cannot
+        # use the display name directly as a generated executable stem.
+        broker_executable_stem = re.sub(r"[^a-z0-9]", "", app_name.lower())
+        if not broker_executable_stem:
+            raise ValueError("Invalid product broker executable stem")
 
         indent = g_indent_unit * 1
         to_insert_lines = [
@@ -252,6 +258,7 @@ def gen_pre_vars(args, dist_dir):
             f'{indent}<?define Product="{args.app_name}" ?>\n',
             f'{indent}<?define Description="{args.app_name} Installer" ?>\n',
             f'{indent}<?define ProductLower="{args.app_name.lower()}" ?>\n',
+            f'{indent}<?define BrokerExecutableStem="{broker_executable_stem}" ?>\n',
             f'{indent}<?define RegKeyRoot=".$(var.ProductLower)" ?>\n',
             f'{indent}<?define RegKeyInstall="$(var.RegKeyRoot)\\Install" ?>\n',
             f'{indent}<?define BuildDir="{dist_dir}" ?>\n',
