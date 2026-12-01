@@ -121,6 +121,21 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva installed payload SHA-256 verification is not integrated")
 
+    # Reject destination reparse points and type conflicts BEFORE a Cognitiva
+    # EXE upgrade attempts an elevated file copy or service interruption.
+    if not (
+        'pub(super) fn preflight_update_destination(root: &Path, manifest_bytes: &[u8])' in ownership_manifest
+        and 'check_regular_ancestors(root, root)?;' in ownership_manifest
+        and 'let target = root.join(relative_path);' in ownership_manifest
+        and 'fs::symlink_metadata(path)' in ownership_manifest
+        and 'FILE_ATTRIBUTE_REPARSE_POINT' in ownership_manifest
+        and 'Cognitiva update target conflicts with a non-file' in ownership_manifest
+        and 'Cognitiva update target has a non-directory parent' in ownership_manifest
+        and 'fs::remove_file' not in ownership_manifest
+        and 'fs::remove_dir_all' not in ownership_manifest
+    ):
+        problems.append("Cognitiva update destination preflight missing or unsafe")
+
     # The EXE updater must stage a NEW manifest, copy it after payload files
     # and only then write version metadata. MSI upgrades remain a separate path.
     update_start = windows.find("pub fn update_me(debug: bool) -> ResultType<()> {")
@@ -132,6 +147,9 @@ def blockers(root: Path) -> list[str]:
     if not (
         'is_msi != Some(false)' in update_body
         and 'ownership_manifest::build_source_manifest(source_dir, std::path::Path::new(&src_exe))?' in update_body
+        and 'ownership_manifest::preflight_update_destination(' in update_body
+        and update_body.find('ownership_manifest::preflight_update_destination(')
+            < update_body.find('let staging_path = installer_handoff::directory::path()?.with_extension("json");')
         and 'installer_files::ProtectedInstallFile::new(&staging_path, &bytes)?' in update_body
         and 'let copy_update_manifest = if let Some(file)' in update_body
         and 'ownership_manifest::MANIFEST_FILE' in update_body
