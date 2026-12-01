@@ -90,6 +90,25 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva EXE ownership manifest source snapshot is missing or unsafe")
 
+    # A successful EXE handoff must be followed by a read-only comparison
+    # of the installed files to the staged SHA-256 source snapshot. This does
+    # not authorize removal and does not cover subsequent updates.
+    if not (
+        'pub(super) fn verify_installed_payload(root: &Path)' in ownership_manifest
+        and 'check_regular_ancestors(&file_path, root)?' in ownership_manifest
+        and 'std::fs::symlink_metadata' not in ownership_manifest
+        and 'fs::symlink_metadata(&file_path)?' in ownership_manifest
+        and 'expected_hash.to_ascii_lowercase()' in ownership_manifest
+        and 'manifest["total_bytes"].as_u64()' in ownership_manifest
+        and 'MAX_FILES' in ownership_manifest
+        and 'MAX_BYTES' in ownership_manifest
+        and 'HashSet' in ownership_manifest
+        and 'ownership_manifest::verify_installed_payload(' in windows
+        and 'result.files_verified' in windows
+        and 'result.bytes_verified' in windows
+    ):
+        problems.append("Cognitiva installed payload SHA-256 verification is not integrated")
+
     # XCOPY does not record payload ownership. The Cognitiva uninstall can
     # inventory residues, but must not delete unproven files or follow links.
     inventory_start = windows.find("fn inventory_cognitiva_residual_files()")
