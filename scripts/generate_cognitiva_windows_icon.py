@@ -61,7 +61,7 @@ def render_png(size):
         for x in range(size):
             rows.extend(pixel((x + 0.5) * 128 / size, (y + 0.5) * 128 / size))
     header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
-    return (b"\\x89PNG\\r\\n\\x1a\\n" + png_chunk(b"IHDR", header) +
+    return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) +
             png_chunk(b"IDAT", zlib.compress(bytes(rows), level=9)) +
             png_chunk(b"IEND", b""))
 
