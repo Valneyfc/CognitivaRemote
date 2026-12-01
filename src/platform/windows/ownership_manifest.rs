@@ -11,6 +11,7 @@ use std::{
     io::{self, Read},
     os::windows::fs::MetadataExt,
     path::{Component, Path},
+    collections::HashSet,
 };
 
 pub(super) const MANIFEST_FILE: &str = ".cognitivaremote-install-manifest.json";
@@ -97,4 +98,119 @@ pub(super) fn build_source_manifest(source_dir: &Path) -> ResultType<Vec<u8>> {
         "files": files,
     });
     Ok(serde_json::to_vec_pretty(&manifest)?)
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ManifestVerification {
+    pub files_verified: usize,
+    pub bytes_verified: u64,
+}
+
+/// Read-only comparison of the installed directory with the source-payload
+/// snapshot. Not an ownership proof and never permission to remove files.
+pub(super) fn verify_installed_payload(root: &Path) -> ResultType<ManifestVerification> {
+    if !root.is_absolute() {
+        bail!("Cognitiva installed payload path must be absolute");
+    }
+    check_regular_ancestors(root, root)?;
+    let manifest_path = root.join(MANIFEST_FILE);
+    check_regular_ancestors(&manifest_path, root)?;
+    let manifest_info = fs::symlink_metadata(&manifest_path)?;
+    if !manifest_info.is_file() || manifest_info.len() > 32 * 1024 * 1024 {
+        bail!("Cognitiva installed manifest is missing, redirected, or oversized");
+    }
+    let raw = fs::read(&manifest_path)?;
+    let manifest: serde_json::Value = serde_json::from_slice(&raw)?;
+    if manifest["schema_version"].as_u64() != Some(1)
+        || manifest["product"].as_str() != Some("CognitivaRemote")
+        || manifest["kind"].as_str() != Some("source-payload-snapshot")
+    {
+        bail!("Cognitiva installed manifest has an unsupported identity or version");
+    }
+    let files = manifest["files"]
+        .as_array()
+        .ok_or_else(|| anyhow!("Cognitiva installed manifest does not contain files"))?;
+    if files.len() > MAX_FILES || manifest["file_count"].as_u64() != Some(files.len() as u64) {
+        bail!("Cognitiva installed manifest file count is invalid");
+    }
+    let mut seen = HashSet::new();
+    let mut summary = ManifestVerification::default();
+    for entry in files {
+        let relative = entry["path"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Cognitiva manifest entry lacks a path"))?;
+        if relative.is_empty() || relative.contains('\\')
+            || relative.contains(':') || relative.contains('\0')
+            || relative == MANIFEST_FILE
+        {
+            bail!("Cognitiva manifest contains an invalid file path");
+        }
+        let relative_path = Path::new(relative);
+        if relative_path.components().any(|part| !matches!(part, Component::Normal(_)))
+            || relative_path.is_absolute()
+            || !seen.insert(relative.to_lowercase())
+        {
+            bail!("Cognitiva manifest contains a duplicate or unsafe file path");
+        }
+        let size = entry["size"]
+            .as_u64()
+            .ok_or_else(|| anyhow!("Cognitiva manifest entry lacks a size"))?;
+        let expected_hash = entry["sha256"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Cognitiva manifest entry lacks a hash"))?;
+        if expected_hash.len() != 64 || !expected_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("Cognitiva manifest entry has an invalid SHA-256");
+        }
+        let file_path = root.join(relative_path);
+        check_regular_ancestors(&file_path, root)?;
+        let info = fs::symlink_metadata(&file_path)?;
+        if !info.is_file() || info.len() != size {
+            bail!("Cognitiva installed file has an unexpected type or size: {}", relative);
+        }
+        let mut file = File::open(&file_path)?;
+        let mut hash = Sha256::new();
+        let mut bytes = 0u64;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 { break; }
+            bytes = bytes.checked_add(n as u64)
+                .ok_or_else(|| anyhow!("Cognitiva installed file size overflow"))?;
+            if bytes > size {
+                bail!("Cognitiva installed file changed during verification: {}", relative);
+            }
+            hash.update(&buf[..n]);
+        }
+        if bytes != size || format!("{:x}", hash.finalize()) != expected_hash.to_ascii_lowercase() {
+            bail!("Cognitiva installed file hash mismatch: {}", relative);
+        }
+        summary.files_verified += 1;
+        summary.bytes_verified = summary.bytes_verified.checked_add(bytes)
+            .ok_or_else(|| anyhow!("Cognitiva installed total size overflow"))?;
+        if summary.bytes_verified > MAX_BYTES {
+            bail!("Cognitiva installed payload exceeds the verification limit");
+        }
+    }
+    if manifest["total_bytes"].as_u64() != Some(summary.bytes_verified) {
+        bail!("Cognitiva installed payload size does not match manifest");
+    }
+    Ok(summary)
+}
+
+fn check_regular_ancestors(path: &Path, root: &Path) -> ResultType<()> {
+    if !path.starts_with(root) {
+        bail!("Cognitiva manifest path escapes the installation directory");
+    }
+    for component in path.ancestors() {
+        if component.as_os_str().is_empty() { continue; }
+        let metadata = fs::symlink_metadata(component)?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            bail!("Cognitiva installed payload contains a redirected path");
+        }
+        if component != path && !metadata.is_dir() {
+            bail!("Cognitiva installed payload ancestor is not a directory");
+        }
+        if component == root { break; }
+    }
+    Ok(())
 }
