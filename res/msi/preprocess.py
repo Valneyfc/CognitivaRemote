@@ -505,17 +505,29 @@ def update_license_file(app_name):
     return
 
 
-def replace_component_guids_in_wxs():
+def replace_component_guids_in_wxs(app_name):
+    """Assign stable, product-specific component GUIDs for custom MSI builds.
+
+    Windows Installer requires component identity to remain stable across
+    versions. Previously, random uuid4() values changed on every build.
+    The namespace includes the product name and original component GUID, so
+    separate branded products never reuse the upstream component identity.
+    """
     langs_dir = Path(sys.argv[0]).parent.joinpath("Package")
     for file_path in langs_dir.glob("**/*.wxs"):
+        relative_path = file_path.relative_to(langs_dir).as_posix()
         with open(file_path, "r", encoding="utf-8") as f:
             lines = f.readlines()
 
-        # <Component Id="Product.Registry.DefaultIcon" Guid="6DBF2690-0955-4C6A-940F-634DDA503F49">
         for i, line in enumerate(lines):
             match = re.search(r'Component.+Guid="([^"]+)"', line)
             if match:
-                lines[i] = re.sub(r'Guid="[^"]+"', f'Guid="{uuid.uuid4()}"', line)
+                original_guid = match.group(1)
+                scoped_id = f"cognitiva-msi/{app_name}/{relative_path}/{original_guid}"
+                stable_guid = uuid.uuid5(uuid.NAMESPACE_URL, scoped_id)
+                lines[i] = re.sub(
+                    r'Guid="[^"]+"', f'Guid="{stable_guid}"', line, count=1
+                )
 
         with open(file_path, "w", encoding="utf-8") as f:
             f.writelines(lines)
@@ -540,7 +552,7 @@ if __name__ == "__main__":
         sys.exit(-1)
 
     if app_name != "RustDesk":
-        replace_component_guids_in_wxs()
+        replace_component_guids_in_wxs(app_name)
 
     if not gen_upgrade_info():
         sys.exit(-1)
