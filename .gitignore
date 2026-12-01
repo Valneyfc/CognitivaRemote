@@ -60,3 +60,6 @@ flutter/web/
 /third_party/libdrmtap/
 # Local git worktrees
 .worktrees/
+
+# Native Windows icon produced during CMake configuration
+/flutter/windows/runner/resources/cognitiva_remote.ico
