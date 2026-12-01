@@ -150,6 +150,16 @@ def blockers(root: Path) -> list[str]:
         problems.append("Rust Windows service identity has not been separated")
     if "COGNITIVA_SERVICE_NAME" not in msi:
         problems.append("MSI service identity has not been synchronized")
+    # Inspect both helper locations: portable service-logon cache and the
+    # public update staging directory. Neither may be shared with RustDesk
+    # when the Cognitiva compile-time profile is selected.
+    if not (
+        '.join("cognitivaremote-sciter")' in windows
+        and 'dir.join("CognitivaRemote.exe")' in windows
+        and '.join("CognitivaRemoteCustomClientStaging")' in windows
+        and 'if crate::get_app_name() == "CognitivaRemote"' in windows
+    ):
+        problems.append("Cognitiva helper and staging directories are not isolated")
     if "COGNITIVA_REGISTRY_ROOT" not in windows:
         problems.append("Windows registry/configuration isolation has not been audited")
     if 'get_subkey(IS1' in windows:
