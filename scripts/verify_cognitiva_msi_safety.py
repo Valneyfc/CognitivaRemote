@@ -66,6 +66,31 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Generated MSI payload components do not have stable GUIDs")
 
+    # Do not override Windows SAS security policy in the Cognitiva runtime.
+    # The branded path may only invoke SendSAS under an already-permissive
+    # services policy, and must return before the legacy registry write path.
+    sas_start = windows.find("pub fn send_sas() {")
+    sas_end = windows.find("lazy_static::lazy_static!", sas_start)
+    sas_body = windows[sas_start:sas_end] if sas_start >= 0 and sas_end > sas_start else ""
+    if not (
+        'if crate::get_app_name() == "CognitivaRemote"' in sas_body
+        and 'KEY_READ,' in sas_body
+        and 'Ok(1 | 3) => unsafe' in sas_body
+        and 'SendSAS(FALSE);' in sas_body
+        and 'return;' in sas_body.split('unsafe {\n        log::info!("SAS received");', 1)[0]
+    ):
+        problems.append("Cognitiva SAS runtime does not respect existing Windows policy")
+
+    cert_start = windows.find("pub fn uninstall_cert() -> ResultType<()> {")
+    cert_end = windows.find("mod cert {", cert_start)
+    cert_body = windows[cert_start:cert_end] if cert_start >= 0 and cert_end > cert_start else ""
+    if not (
+        'if crate::get_app_name() == "CognitivaRemote"' in cert_body
+        and 'return Ok(());' in cert_body
+        and 'cert::uninstall_cert()' in cert_body
+    ):
+        problems.append("Cognitiva may remove shared RustDesk test certificates")
+
     # Direct administrative CLI entrypoints can run independently of the MSI
     # or EXE installation scripts; block all shared driver changes at dispatch.
     for option in (
