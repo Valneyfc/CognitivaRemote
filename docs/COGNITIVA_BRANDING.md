@@ -27,9 +27,9 @@ Cognitiva Remote é uma distribuição modificada do cliente de acesso remoto Ru
 ## Pendências antes de publicar instaladores
 
 1. Identidade da tela principal Flutter implementada em `flutter/lib/common.dart`, título desktop em `flutter/lib/main.dart` e título da janela nativa padrão em `flutter/windows/runner/main.cpp`. O nome interno retornado pelo núcleo (`bind.mainGetAppNameSync()`) e outras telas ainda precisam ser revisados.
-2. Logotipos SVG claro/escuro e ícone vetorial Cognitiva aplicados à interface Flutter padrão; ainda produzir e substituir os ícones binários do executável (ICO/PNG) e recursos de instalador.
+2. Logotipos SVG claro/escuro e ícone vetorial Cognitiva aplicados à interface Flutter padrão. O ícone nativo do runner Windows é gerado em múltiplas resoluções pelo script `scripts/generate_cognitiva_windows_icon.py`, invocado pelo CMake. Ainda é necessário validar a compilação e adequar ícones de empacotamentos e instaladores adicionais.
 3. Auditar referências a nomes de processo, caminhos, serviços, atualizador, associação de URI e assinaturas.
-4. Configurar a compilação e assinatura dos artefatos sob controle da Cognitiva.
+4. Rever scripts existentes de empacotamento EXE/MSI, nomes de artefatos, atualização e assinatura dos binários sob controle da Cognitiva (não usar as credenciais ou o endpoint de publicação do upstream).
 5. Testar compatibilidade com servidores OSS e mecanismos de segurança.
 6. Revisar requisitos de distribuição sob AGPL-3.0 e licenças de dependências.
 
@@ -42,3 +42,15 @@ Cognitiva Remote é uma distribuição modificada do cliente de acesso remoto Ru
 
 - 2026-12-01: a janela nativa Windows usa “Cognitiva Remote” somente quando o nome original resolvido é “RustDesk”; o mesmo título é utilizado na busca de janela existente para não romper o redirecionamento de URI. Nomes de clientes personalizados foram preservados.
 - 2026-12-01: criado `flutter/assets/cognitiva_remote_icon.svg` e atualizado `loadIcon()` para usá-lo no cliente padrão. A origem binária de ícones, o nome do executável e as identificações de serviços/instalação permanecem originais por segurança até auditoria e build.
+
+- 2026-12-01: criado gerador de ICO Windows utilizando apenas a biblioteca padrão Python; o CMake do runner gera `flutter/windows/runner/resources/cognitiva_remote.ico` antes de compilar os recursos; `Runner.rc` referencia o novo ícone e o binário gerado é ignorado pelo Git. Mantidos `rustdesk.exe`, `librustdesk.dll`, serviços e diretórios de configuração para revisão específica de coexistência. A geração/compilação não foi executada nesta etapa.
+
+## Preparação local para o runner Windows
+
+O CMake do runner necessita de Python 3 disponível no ambiente de compilação; ele executa automaticamente o gerador de ICO durante a configuração. Para gerar o recurso antecipadamente:
+
+```sh
+python3 scripts/generate_cognitiva_windows_icon.py --output flutter/windows/runner/resources/cognitiva_remote.ico
+```
+
+A versão compilada com o nome interno original pode colidir com serviços, instalações e configurações do RustDesk no mesmo equipamento. Portanto, **não distribuir nem instalar lado a lado com o RustDesk OSS** até concluir a auditoria de coexistência, empacotamento EXE/MSI, atualizador e serviços. A alteração de ícone não é uma homologação funcional.
