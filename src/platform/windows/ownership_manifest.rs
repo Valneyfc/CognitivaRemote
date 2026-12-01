@@ -19,7 +19,20 @@ const MAX_FILES: usize = 100_000;
 const MAX_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
-pub(super) fn build_source_manifest(source_dir: &Path) -> ResultType<Vec<u8>> {
+pub(super) fn build_source_manifest(source_dir: &Path, source_exe: &Path) -> ResultType<Vec<u8>> {
+    // The EXE installer may rename the source executable on the target.
+    // Record its installed name, never a path which will not exist afterward.
+    if !source_exe.is_absolute() || source_exe.parent() != Some(source_dir) {
+        bail!("Cognitiva source executable must be inside the source directory");
+    }
+    let exe_info = fs::symlink_metadata(source_exe)?;
+    if !exe_info.is_file() || exe_info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        bail!("Cognitiva source executable is not a regular file");
+    }
+    let source_exe_name = source_exe.file_name()
+        .ok_or_else(|| anyhow!("Cognitiva source executable has no filename"))?;
+    let rename_source_exe = source_exe_name != std::ffi::OsStr::new("CognitivaRemote.exe");
+    let mut normalized_paths = HashSet::new();
     if !source_dir.is_absolute() {
         bail!("Cognitiva source bundle must have an absolute directory");
     }
@@ -63,6 +76,16 @@ pub(super) fn build_source_manifest(source_dir: &Path) -> ResultType<Vec<u8>> {
                 .replace('\\', "/");
             if relative.eq_ignore_ascii_case(MANIFEST_FILE) {
                 bail!("Cognitiva source bundle may not provide its own ownership manifest");
+            }
+            // The existing install script renames the source EXE after XCOPY.
+            // Track the target name and refuse case-insensitive path collisions.
+            let relative = if path == source_exe && rename_source_exe {
+                "CognitivaRemote.exe".to_owned()
+            } else {
+                relative
+            };
+            if !normalized_paths.insert(relative.to_lowercase()) {
+                bail!("Cognitiva source bundle contains colliding installed filenames");
             }
             if files.len() >= MAX_FILES {
                 bail!("Cognitiva source manifest exceeded file count limit");
