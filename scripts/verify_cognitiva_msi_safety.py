@@ -133,6 +133,23 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva EXE updater does not safely refresh its payload manifest")
 
+    # Keep a durable, branded update-pending marker if any payload copy,
+    # SHA-256 verification, or version metadata write fails. Retries must be
+    # visible, and only the final successful registry commit may clear it.
+    if not (
+        'get_reg_of(&subkey, "UpdatePending") == "1"' in update_body
+        and 'let begin_update_marker =' in update_body
+        and 'reg add {subkey} /f /v UpdatePending /t REG_SZ /d 1 || exit /b 26' in update_body
+        and '{begin_update_marker}' in update_body
+        and 'reg delete {subkey} /v UpdatePending /f || exit /b 27' in update_body
+        and update_body.find('{begin_update_marker}') < update_body.find('sc stop {app_name}')
+        and update_body.find('ownership_manifest::verify_installed_payload(')
+            < update_body.find('reg delete {subkey} /v UpdatePending /f')
+        and update_body.find('format!("{line} || exit /b 25")')
+            < update_body.find('reg delete {subkey} /v UpdatePending /f')
+    ):
+        problems.append("Cognitiva update pending marker is not reliably preserved on failure")
+
     # XCOPY /C silently ignores errors. For the Cognitiva distribution
     # copying a payload, broker or renamed EXE must exit with a nonzero code;
     # Windows version registry entries are deferred until SHA-256 validation.
