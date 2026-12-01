@@ -66,6 +66,18 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Generated MSI payload components do not have stable GUIDs")
 
+    # The Windows EXE installation path must be safe on first installation;
+    # unlike upgrades, no own uninstall registry entry exists yet. The EXE
+    # must also avoid installing or removing an upstream shared printer driver.
+    if not (
+        'get_reg_of(&get_valid_subkey(), "InstallLocation").is_empty()' in windows
+        and 'let uninstall_str = get_uninstall(false, false)?;' in windows
+        and 'let install_remote_printer = if cfg!(feature = "cognitiva-remote")' in windows
+        and '&& crate::get_app_name() == "CognitivaRemote"' in windows
+        and 'String::new()' in windows
+    ):
+        problems.append("Cognitiva EXE first-install or shared-printer safeguard missing")
+
     # The legacy cleanup action recursively removes generated files from the
     # installation directory. Do not run it for the branded distribution until
     # that directory's ownership and cleanup scope have been reviewed.
