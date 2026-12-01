@@ -2556,7 +2556,53 @@ pub fn is_win_10_or_greater() -> bool {
     unsafe { is_windows_10_or_greater() > 0 }
 }
 
+// Read-only update diagnostics. An interrupted update is never silently
+// promoted to successful, nor repaired by deleting or replacing any files.
+#[cfg(feature = "cognitiva-remote")]
+fn inspect_cognitiva_pending_update() {
+    if crate::get_app_name() != "CognitivaRemote" {
+        return;
+    }
+    let subkey = get_valid_subkey();
+    let marker = get_reg_of(&subkey, "UpdatePending");
+    if marker.is_empty() {
+        return;
+    }
+    if marker != "1" {
+        log::error!(
+            "Cognitiva Remote update state is unknown; administrative review required"
+        );
+        return;
+    }
+    log::warn!(
+        "Cognitiva Remote detected an unfinished EXE update (UpdatePending=1)"
+    );
+    if let Err(err) = verify_cognitiva_own_installation() {
+        log::error!(
+            "Cognitiva Remote pending update has an invalid installation record: {err}"
+        );
+        return;
+    }
+    let path = get_reg_of(&subkey, "InstallLocation");
+    match ownership_manifest::verify_installed_payload(std::path::Path::new(&path)) {
+        Ok(summary) => {
+            log::warn!(
+                "Cognitiva Remote pending update payload is consistent ({} files, {} bytes), but registry version commit remains unconfirmed; a controlled recovery is required",
+                summary.files_verified,
+                summary.bytes_verified
+            );
+        }
+        Err(err) => {
+            log::error!(
+                "Cognitiva Remote pending update payload is not verified; do not consider the update complete: {err}"
+            );
+        }
+    }
+}
+
 pub fn bootstrap() -> bool {
+    #[cfg(feature = "cognitiva-remote")]
+    inspect_cognitiva_pending_update();
     if let Ok(lic) = get_license_from_exe_name() {
         *config::EXE_RENDEZVOUS_SERVER.write().unwrap() = lic.host.clone();
     }
