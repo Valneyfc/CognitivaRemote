@@ -343,3 +343,13 @@ Em `install_me()`, a verificação é executada depois do retorno bem-sucedido d
 Limitações conhecidas: o manifesto é um retrato da **origem**, não um atestado independente de quem é proprietário do destino; o instalador ainda utiliza `XCOPY`, e o fluxo de atualização `update_me()` ainda precisa atualizar o manifesto para a nova versão. A verificação também não elimina substituições concorrentes após a leitura (TOCTOU). A exclusão recursiva dos diretórios Cognitiva continua desabilitada. O preflight estático foi reforçado; não foram executados build, testes Windows ou homologação.
 
 - 2026-12-01: adicionada conferência pós-instalação de arquivos, tamanhos e hashes SHA-256, sem exclusão nem rollback automático.
+
+## Windows EXE: atualização do manifesto SHA-256
+
+O procedimento `update_me()` agora prepara um novo manifesto do diretório de origem do atualizador por meio de `ownership_manifest::build_source_manifest()` e o entrega ao script elevado como `ProtectedInstallFile`. Para o perfil `CognitivaRemote`, o script copia primeiro os arquivos da nova versão, realiza a renomeação de executável prevista no fluxo e instala o manifesto atualizado antes de gravar os metadados de versão no Registro.
+
+Depois do retorno do script, `verify_installed_payload()` compara os arquivos de destino com o novo manifesto e informa a quantidade de arquivos e bytes verificados. Falhas na conferência são retornadas como erros, não como atualização concluída. O modo de atualização EXE Cognitiva exige `is_msi_installed() == Ok(false)` para não sobrepor o controle de componentes de uma instalação MSI. O comportamento original de outras distribuições permanece.
+
+**Limitações e pendências:** a criação do manifesto exige uma distribuição de origem válida e sem um manifesto já incorporado; uma execução cujo diretório não cumpra esse requisito é recusada. A operação continua usando `XCOPY`, não há rollback automático quando uma cópia ou conferência falha e a verificação posterior não demonstra propriedade dos arquivos instalados. Não foram implementados remoção automática de arquivos residuais, restauração transacional ou homologação de atualizações MSI. O instalador final continua bloqueado. Nenhuma compilação ou execução de testes foi realizada.
+
+- 2026-12-01: integrada a renovação do manifesto no atualizador EXE Cognitiva, com conferência pós-atualização e separação explícita de instalação MSI.
