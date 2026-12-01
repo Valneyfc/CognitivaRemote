@@ -129,6 +129,30 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   return error == ERROR_SERVICE_ALREADY_RUNNING ? ERROR_SUCCESS : error;
 }
 
+// This guard runs before librustdesk.dll is loaded. An opt-in Cognitiva
+// runner must not accept service-control commands targeting RustDesk (or an
+// arbitrary third-party service). Upstream and existing custom-client runners
+// keep their current behavior.
+inline bool IsCognitivaRunner() {
+  wchar_t path[MAX_PATH] = {};
+  const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) {
+    return false;
+  }
+  const wchar_t* base = std::wcsrchr(path, L'\\');
+  base = base ? base + 1 : path;
+  return _wcsicmp(base, L"CognitivaRemote.exe") == 0;
+}
+
+inline bool IsCognitivaExecutablePath(const wchar_t* path) {
+  if (!path || !*path) {
+    return false;
+  }
+  const wchar_t* slash = std::wcsrchr(path, L'\\');
+  const wchar_t* base = slash ? slash + 1 : path;
+  return _wcsicmp(base, L"CognitivaRemote.exe") == 0;
+}
+
 inline DWORD RunCommand(int count, wchar_t** args) {
   constexpr int kRemoveArgumentCount = 4;
   constexpr int kInstallArgumentCount = 5;
@@ -137,6 +161,15 @@ inline DWORD RunCommand(int count, wchar_t** args) {
   }
   if (!*args[3]) {
     return ERROR_INVALID_PARAMETER;
+  }
+  if (IsCognitivaRunner()) {
+    if (_wcsicmp(args[3], L"CognitivaRemote") != 0) {
+      return ERROR_ACCESS_DENIED;
+    }
+    const bool is_install = count == kInstallArgumentCount;
+    if (is_install && !IsCognitivaExecutablePath(args[4])) {
+      return ERROR_ACCESS_DENIED;
+    }
   }
   const std::wstring_view operation(args[2]);
   const bool rollback_on_failure = operation == L"create-service-with-rollback";
