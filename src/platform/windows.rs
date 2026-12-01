@@ -1936,7 +1936,7 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
         let source_dir = std::path::Path::new(&src_exe)
             .parent()
             .ok_or_else(|| anyhow!("Cognitiva source executable has no directory"))?;
-        let bytes = ownership_manifest::build_source_manifest(source_dir)?;
+        let bytes = ownership_manifest::build_source_manifest(source_dir, std::path::Path::new(&src_exe))?;
         let staging_path = installer_handoff::directory::path()?.with_extension("json");
         Some(installer_files::ProtectedInstallFile::new(
             &staging_path,
@@ -4108,7 +4108,7 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
         let source_dir = std::path::Path::new(&src_exe)
             .parent()
             .ok_or_else(|| anyhow!("Cognitiva updater source has no parent directory"))?;
-        let bytes = ownership_manifest::build_source_manifest(source_dir)?;
+        let bytes = ownership_manifest::build_source_manifest(source_dir, std::path::Path::new(&src_exe))?;
         let staging_path = installer_handoff::directory::path()?.with_extension("json");
         Some(installer_files::ProtectedInstallFile::new(&staging_path, &bytes)?)
     } else {
