@@ -275,6 +275,8 @@ def gen_pre_vars(args, dist_dir):
             f'{indent}<?define Version="{g_version}" ?>\n',
             f'{indent}<?define Manufacturer="{args.manufacturer}" ?>\n',
             f'{indent}<?define Product="{args.app_name}" ?>\n',
+            # The same technical service name is used by the Rust dispatcher.
+            f'{indent}<?define COGNITIVA_SERVICE_NAME="{args.app_name}" ?>\n',
             f'{indent}<?define ProductDisplayName="{display_name}" ?>\n',
             f'{indent}<?define Description="{display_name} Installer" ?>\n',
             f'{indent}<?define ProductLower="{args.app_name.lower()}" ?>\n',
