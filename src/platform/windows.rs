@@ -1598,11 +1598,21 @@ pub fn copy_raw_cmd(src_raw: &str, _raw: &str, _path: &str) -> ResultType<String
 }
 
 pub fn copy_exe_cmd(src_exe: &str, exe: &str, path: &str) -> ResultType<String> {
-    let main_exe = copy_raw_cmd(src_exe, exe, path)?;
+    let mut main_exe = copy_raw_cmd(src_exe, exe, path)?;
+    // XCOPY's /C masks copy failures, and the original script does not test
+    // the broker copy result. A partial Cognitiva payload must fail closed.
+    let mut broker_copy_check = "";
+    if cfg!(feature = "cognitiva-remote")
+        && crate::get_app_name() == "CognitivaRemote"
+    {
+        main_exe = main_exe.replace(" /C /I ", " /I ");
+        main_exe.push_str("\r\nif errorlevel 1 exit /b 21");
+        broker_copy_check = " || exit /b 22";
+    }
     Ok(format!(
         "
         {main_exe}
-        copy /Y \"{ORIGIN_PROCESS_EXE}\" \"{path}\\{broker_exe}\"
+        copy /Y \"{ORIGIN_PROCESS_EXE}\" \"{path}\\{broker_exe}\"{broker_copy_check}
         ",
         ORIGIN_PROCESS_EXE = win_topmost_window::ORIGIN_PROCESS_EXE,
         broker_exe = win_topmost_window::INJECTED_PROCESS_EXE,
@@ -1622,8 +1632,13 @@ pub fn rename_exe_cmd(src_exe: &str, path: &str) -> ResultType<String> {
     } else {
         Ok(format!(
             "
-        move /Y \"{path}\\{src_exe_filename}\" \"{path}\\{app_name}.exe\"
+        move /Y \"{path}\\{src_exe_filename}\" \"{path}\\{app_name}.exe\"{move_check}
         ",
+            move_check = if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+                " || exit /b 23"
+            } else {
+                ""
+            },
         ))
     }
 }
