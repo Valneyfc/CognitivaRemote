@@ -26,8 +26,8 @@ Cognitiva Remote é uma distribuição modificada do cliente de acesso remoto Ru
 
 ## Pendências antes de publicar instaladores
 
-1. Identidade inicial da tela principal Flutter implementada em `flutter/lib/common.dart` e título Flutter desktop em `flutter/lib/main.dart`. Ainda é necessário revisar o nome fornecido pelo núcleo (`bind.mainGetAppNameSync()`), a janela nativa e outras telas.
-2. Logotipos SVG claro/escuro aplicados à tela inicial; ainda produzir e substituir os ícones binários de aplicativo (ICO/PNG), além dos recursos de instalador.
+1. Identidade da tela principal Flutter implementada em `flutter/lib/common.dart`, título desktop em `flutter/lib/main.dart` e título da janela nativa padrão em `flutter/windows/runner/main.cpp`. O nome interno retornado pelo núcleo (`bind.mainGetAppNameSync()`) e outras telas ainda precisam ser revisados.
+2. Logotipos SVG claro/escuro e ícone vetorial Cognitiva aplicados à interface Flutter padrão; ainda produzir e substituir os ícones binários do executável (ICO/PNG) e recursos de instalador.
 3. Auditar referências a nomes de processo, caminhos, serviços, atualizador, associação de URI e assinaturas.
 4. Configurar a compilação e assinatura dos artefatos sob controle da Cognitiva.
 5. Testar compatibilidade com servidores OSS e mecanismos de segurança.
@@ -39,3 +39,6 @@ Cognitiva Remote é uma distribuição modificada do cliente de acesso remoto Ru
 - 2026-12-01: adicionada identidade textual Cognitiva Remote na tela inicial padrão e título Flutter para desktop. Clientes com branding customizado continuam utilizando seu fluxo de logo e nome existente. A interface ainda requer compilação e revisão visual.
 
 - 2026-12-01: adicionados `flutter/assets/cognitiva_remote_logo_light.svg` e `flutter/assets/cognitiva_remote_logo_dark.svg`, usados no cabeçalho padrão via `SvgPicture.asset` com seleção pelo tema. Os recursos de ícone do sistema/instalador seguem os originais e não devem ser distribuídos como identidade final.
+
+- 2026-12-01: a janela nativa Windows usa “Cognitiva Remote” somente quando o nome original resolvido é “RustDesk”; o mesmo título é utilizado na busca de janela existente para não romper o redirecionamento de URI. Nomes de clientes personalizados foram preservados.
+- 2026-12-01: criado `flutter/assets/cognitiva_remote_icon.svg` e atualizado `loadIcon()` para usá-lo no cliente padrão. A origem binária de ícones, o nome do executável e as identificações de serviços/instalação permanecem originais por segurança até auditoria e build.
