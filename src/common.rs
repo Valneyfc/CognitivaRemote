@@ -2716,7 +2716,14 @@ pub fn get_builtin_option(key: &str) -> String {
 
 #[inline]
 pub fn is_custom_client() -> bool {
-    get_app_name() != "RustDesk"
+    let name = get_app_name();
+    // The Cognitiva fork is a standard distribution, not a signed custom
+    // client. Leave every actual customer-specific name unchanged.
+    #[cfg(all(windows, feature = "cognitiva-remote"))]
+    if name == "CognitivaRemote" {
+        return false;
+    }
+    name != "RustDesk"
 }
 
 pub fn verify_login(_raw: &str, _id: &str) -> bool {
