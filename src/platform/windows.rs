@@ -1934,7 +1934,7 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
     let copy_ownership_manifest = if let Some(file) = manifest_file.as_ref() {
         let from = installer_shell::path_for_cmd_environment(file.path())?;
         format!(
-            "copy /Y \"{from}\" \"{path}\\\\{}\" > nul || exit /b 1",
+            "copy /Y \"{from}\" \"{path}\\{}\" > nul || exit /b 1",
             ownership_manifest::MANIFEST_FILE
         )
     } else {
