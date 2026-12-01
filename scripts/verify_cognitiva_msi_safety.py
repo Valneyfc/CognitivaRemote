@@ -136,6 +136,20 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva update destination preflight missing or unsafe")
 
+    # The source manifest records the renamed installed EXE, so it does not
+    # cover the intermediate original filename or the separately copied broker.
+    # Both are elevated write targets and must be checked before the handoff.
+    if not (
+        'pub(super) fn preflight_update_auxiliary_destinations(' in ownership_manifest
+        and 'root.join(name), root.join(broker)' in ownership_manifest
+        and 'source_exe.extension()' in ownership_manifest
+        and 'FILE_ATTRIBUTE_REPARSE_POINT' in ownership_manifest
+        and 'Cognitiva update auxiliary target conflicts with a non-file' in ownership_manifest
+        and 'ownership_manifest::preflight_update_auxiliary_destinations(' in windows
+        and 'win_topmost_window::INJECTED_PROCESS_EXE' in windows
+    ):
+        problems.append("Cognitiva update auxiliary EXE and broker targets are not preflighted")
+
     # The EXE updater must stage a NEW manifest, copy it after payload files
     # and only then write version metadata. MSI upgrades remain a separate path.
     update_start = windows.find("pub fn update_me(debug: bool) -> ResultType<()> {")
@@ -148,6 +162,9 @@ def blockers(root: Path) -> list[str]:
         'is_msi != Some(false)' in update_body
         and 'ownership_manifest::build_source_manifest(source_dir, std::path::Path::new(&src_exe))?' in update_body
         and 'ownership_manifest::preflight_update_destination(' in update_body
+        and 'ownership_manifest::preflight_update_auxiliary_destinations(' in update_body
+        and update_body.find('ownership_manifest::preflight_update_auxiliary_destinations(')
+            < update_body.find('let staging_path = installer_handoff::directory::path()?.with_extension("json");')
         and update_body.find('ownership_manifest::preflight_update_destination(')
             < update_body.find('let staging_path = installer_handoff::directory::path()?.with_extension("json");')
         and 'installer_files::ProtectedInstallFile::new(&staging_path, &bytes)?' in update_body
