@@ -2017,6 +2017,48 @@ fn get_before_uninstall(kill_self: bool) -> ResultType<String> {
 /// is included in the generated uninstall script. If `uninstall_printer` is `false`, the printer
 /// related command is omitted from the script.
 #[cfg(feature = "cognitiva-remote")]
+fn inventory_cognitiva_residual_files() -> ResultType<usize> {
+    // Inventory only: XCOPY currently installs an entire directory without
+    // recording which files it owns. It would be unsafe to delete arbitrary
+    // descendants or assume that every file belongs to Cognitiva.
+    if crate::get_app_name() != "CognitivaRemote" {
+        return Ok(0);
+    }
+    verify_cognitiva_own_installation()?;
+    let key = get_valid_subkey();
+    let path = get_reg_of(&key, "InstallLocation");
+    let root = std::path::PathBuf::from(path.trim_end_matches('\\'));
+    let mut pending = vec![root];
+    let mut count = 0usize;
+    const MAX_INVENTORY_ENTRIES: usize = 100_000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    use std::os::windows::fs::MetadataExt;
+
+    while let Some(dir) = pending.pop() {
+        for item in std::fs::read_dir(&dir)? {
+            let item = item?;
+            count += 1;
+            if count > MAX_INVENTORY_ENTRIES {
+                bail!("Cognitiva Remote residual inventory exceeded its size limit");
+            }
+            let metadata = std::fs::symlink_metadata(item.path())?;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                bail!("Cognitiva Remote residual inventory found a redirected entry");
+            }
+            if metadata.is_dir() {
+                pending.push(item.path());
+            } else if !metadata.is_file() {
+                bail!("Cognitiva Remote residual inventory found an unsupported entry");
+            }
+        }
+    }
+    log::warn!(
+        "Cognitiva Remote uninstall will retain {count} installation entries pending ownership-verified cleanup"
+    );
+    Ok(count)
+}
+
+#[cfg(feature = "cognitiva-remote")]
 fn verify_cognitiva_own_installation() -> ResultType<()> {
     if crate::get_app_name() != "CognitivaRemote" {
         return Ok(());
@@ -2090,6 +2132,10 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
                 uninstall_printer_cmd = format!("\"{}\" --uninstall-remote-printer", &exe_path);
             }
         }
+    }
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        inventory_cognitiva_residual_files()?;
     }
     // Recursive cmd.exe deletion can follow a path replaced after the
     // registry/metadata check (TOCTOU). For Cognitiva, leave the two directory
