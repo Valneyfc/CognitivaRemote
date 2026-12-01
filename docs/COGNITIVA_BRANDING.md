@@ -261,3 +261,13 @@ Também foi encontrada uma operação independente do MSI: o instalador EXE invo
 **Limites:** as alterações não liberam o instalador, não provam isolamento de arquivos/diretórios nem impedem outros procedimentos administrativos de instalar/remover drivers. Ainda faltam a revisão global dos pontos de entrada, a conclusão do empacotamento e a homologação no Windows. Nenhum build ou teste de execução foi realizado.
 
 - 2026-12-01: corrigida a preparação da primeira instalação EXE e bloqueada a manipulação do driver de impressora compartilhado pelo instalador padrão Cognitiva.
+
+## Windows: isolamento das operações administrativas de drivers
+
+A revisão dos pontos de entrada de `src/core_main.rs` identificou comandos executáveis diretamente, sem passar pelas ações de empacotamento MSI: `--install-idd`, `--uninstall-amyuni-idd`, `--install-remote-printer` e `--uninstall-remote-printer`. A distribuição compilada com `cognitiva-remote` e identidade `CognitivaRemote` agora recusa esses quatro comandos, registra um aviso e retorna sem modificar os recursos compartilhados. Outros produtos e identidades mantêm o fluxo original.
+
+Também foram corrigidos os caminhos do instalador EXE em `src/platform/windows.rs`: `get_after_install()` não emite o comando persistente que configura `SoftwareSASGeneration` no perfil Cognitiva; `get_uninstall()` não gera comandos para remoção da impressora remota nem do Amyuni IDD nesse perfil; e o fluxo de atualização `update_me()` não gera comandos de reinstalação/remoção da impressora compartilhada. Isso complementa os bloqueios já implementados no MSI e na preparação da primeira instalação EXE.
+
+A verificação estática `scripts/verify_cognitiva_msi_safety.py` foi estendida para exigir a presença dessas proteções. Essas mudanças **não implementam drivers Cognitiva próprios**, nem substituem auditoria dos demais pontos de entrada; uma ação operacional que dependa desses drivers pode permanecer indisponível até que seja implementado isolamento apropriado. A rotina `send_sas()`, que pode alterar temporariamente a política global durante uma solicitação operacional, permanece para análise específica. O bloqueio de publicação/instalação definitiva continua ativo.
+
+- 2026-12-01: bloqueados quatro comandos administrativos de drivers compartilhados e removidas do perfil Cognitiva as ações persistentes de SAS e os comandos de drivers nos fluxos EXE de instalação, atualização e desinstalação; sem compilação ou homologação.
