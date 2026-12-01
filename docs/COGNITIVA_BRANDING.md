@@ -353,3 +353,13 @@ Depois do retorno do script, `verify_installed_payload()` compara os arquivos de
 **Limitações e pendências:** a criação do manifesto exige uma distribuição de origem válida e sem um manifesto já incorporado; uma execução cujo diretório não cumpra esse requisito é recusada. A operação continua usando `XCOPY`, não há rollback automático quando uma cópia ou conferência falha e a verificação posterior não demonstra propriedade dos arquivos instalados. Não foram implementados remoção automática de arquivos residuais, restauração transacional ou homologação de atualizações MSI. O instalador final continua bloqueado. Nenhuma compilação ou execução de testes foi realizada.
 
 - 2026-12-01: integrada a renovação do manifesto no atualizador EXE Cognitiva, com conferência pós-atualização e separação explícita de instalação MSI.
+
+## Windows EXE: falha fechada nas cópias e registro de versão após verificação
+
+O caminho `copy_exe_cmd()` utilizava `XCOPY /C`, que permite continuar mesmo após erros de cópia, e não examinava o resultado da cópia do executável broker. No perfil `cognitiva-remote` com identidade `CognitivaRemote`, a sequência agora remove `/C` e interrompe o script em caso de erro no `XCOPY` (código 21), na cópia do broker (22) e na renomeação do executável (23). O comportamento dos clientes upstream permanece inalterado.
+
+Também foi corrigida a ordem dos metadados na atualização EXE. `update_me()` prepara uma primeira execução elevada para substituir os arquivos e o manifesto, mas **não grava ainda a nova versão no Registro**. Somente depois do retorno bem-sucedido e da conferência SHA-256 `verify_installed_payload()` a atualização executa um segundo handoff elevado para gravar os metadados de versão. Cada comando `reg add` desse segundo handoff retorna erro (código 25) se falhar. A interface já distinguia o resultado `Err` de `Ok`, portanto a atualização não deve ser apresentada como concluída quando uma dessas verificações retorna erro. O preflight estático exige as novas proteções e a ordem correta.
+
+**Limitações:** persistem riscos de instalação parcialmente modificada, sem rollback transacional, e uma segunda elevação é necessária para concluir os metadados. O manifesto continua sendo uma descrição da origem, não prova independente de propriedade dos arquivos instalados. A limpeza recursiva continua desativada para Cognitiva. A segurança final depende de compilação, execução e homologação futuras; nenhum desses procedimentos foi realizado nesta etapa.
+
+- 2026-12-01: adicionadas checagens de falha nas cópias e renomeação de arquivos EXE Cognitiva; o Registro só recebe a versão nova após a verificação do manifesto.
