@@ -72,7 +72,7 @@ def blockers(root: Path) -> list[str]:
     # directory. This is an inventory snapshot, never deletion authority.
     if not (
         'mod ownership_manifest;' in windows
-        and 'ownership_manifest::build_source_manifest(source_dir)?' in windows
+        and 'ownership_manifest::build_source_manifest(source_dir, std::path::Path::new(&src_exe))?' in windows
         and 'installer_files::ProtectedInstallFile::new(' in windows
         and 'installer_handoff::directory::path()?.with_extension("json")' in windows
         and 'copy_ownership_manifest' in windows
@@ -89,6 +89,19 @@ def blockers(root: Path) -> list[str]:
         and 'fs::remove_dir_all' not in ownership_manifest
     ):
         problems.append("Cognitiva EXE ownership manifest source snapshot is missing or unsafe")
+
+    # The update executable can have a package-specific filename. The EXE
+    # installer renames it to CognitivaRemote.exe, so manifests must record
+    # the destination name rather than incorrectly hashing an absent path.
+    if not (
+        'pub(super) fn build_source_manifest(source_dir: &Path, source_exe: &Path)' in ownership_manifest
+        and 'source_exe.parent() != Some(source_dir)' in ownership_manifest
+        and 'rename_source_exe' in ownership_manifest
+        and '"CognitivaRemote.exe".to_owned()' in ownership_manifest
+        and '!normalized_paths.insert(relative.to_lowercase())' in ownership_manifest
+        and 'source_exe_name != std::ffi::OsStr::new("CognitivaRemote.exe")' in ownership_manifest
+    ):
+        problems.append("Cognitiva source EXE rename is not safely represented in its manifest")
 
     # A successful EXE handoff must be followed by a read-only comparison
     # of the installed files to the staged SHA-256 source snapshot. This does
@@ -118,7 +131,7 @@ def blockers(root: Path) -> list[str]:
     )
     if not (
         'is_msi != Some(false)' in update_body
-        and 'ownership_manifest::build_source_manifest(source_dir)?' in update_body
+        and 'ownership_manifest::build_source_manifest(source_dir, std::path::Path::new(&src_exe))?' in update_body
         and 'installer_files::ProtectedInstallFile::new(&staging_path, &bytes)?' in update_body
         and 'let copy_update_manifest = if let Some(file)' in update_body
         and 'ownership_manifest::MANIFEST_FILE' in update_body
