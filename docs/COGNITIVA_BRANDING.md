@@ -152,3 +152,11 @@ Foi detectado que `src/common.rs::do_check_software_update()` consultava o servi
 Esse bloqueio vale tanto para verificações agendadas quanto para o caminho de solicitação manual que usa `check_update()`. A funcionalidade de atualização Cognitiva permanece **desabilitada** até existir canal específico, verificação criptográfica, assinatura e homologação. Clientes personalizados assinados, com nomes diferentes, preservam o fluxo existente. O verificador `scripts/verify_cognitiva_msi_safety.py` passa a exigir a presença dessas proteções.
 
 - 2026-12-01: bloqueada a utilização do canal de atualização RustDesk upstream no runtime padrão Cognitiva Windows; nenhuma atualização, compilação ou teste foi executado nesta etapa.
+
+## Proteção contra desinstalação de instalação não identificada
+
+O código `src/platform/windows.rs::get_uninstall()` passou a exigir, no perfil `cognitiva-remote` com identidade `CognitivaRemote`, uma entrada de instalação própria com `InstallLocation`, um diretório cujo nome final seja `CognitivaRemote` e a presença de `CognitivaRemote.exe` nesse diretório. Na ausência de qualquer desses elementos, retorna erro sem gerar o script de desinstalação. O fluxo do RustDesk original permanece inalterado.
+
+Esse é um bloqueio conservador específico do comando de desinstalação: **não** comprova propriedade de arquivos ou segurança completa do caminho, e outros fluxos administrativos e MSI ainda precisam de auditoria. `scripts/verify_cognitiva_msi_safety.py` verifica se a proteção permanece no código-fonte. O instalador Cognitiva continua bloqueado até a conclusão das demais dependências de serviço, configuração, registro e limpeza.
+
+- 2026-12-01: implementada checagem de instalação própria antes de gerar comandos destrutivos de desinstalação no perfil Cognitiva; sem compilação ou homologação nesta etapa.
