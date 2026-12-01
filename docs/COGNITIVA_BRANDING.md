@@ -363,3 +363,13 @@ Também foi corrigida a ordem dos metadados na atualização EXE. `update_me()` 
 **Limitações:** persistem riscos de instalação parcialmente modificada, sem rollback transacional, e uma segunda elevação é necessária para concluir os metadados. O manifesto continua sendo uma descrição da origem, não prova independente de propriedade dos arquivos instalados. A limpeza recursiva continua desativada para Cognitiva. A segurança final depende de compilação, execução e homologação futuras; nenhum desses procedimentos foi realizado nesta etapa.
 
 - 2026-12-01: adicionadas checagens de falha nas cópias e renomeação de arquivos EXE Cognitiva; o Registro só recebe a versão nova após a verificação do manifesto.
+
+## Windows EXE: estado persistente de atualização interrompida
+
+O atualizador EXE Cognitiva agora registra `UpdatePending=1` na chave de instalação própria antes de interromper serviços e iniciar a cópia de arquivos. A falha na gravação desse estado aborta a operação (código 26). Se a cópia de arquivos, a renomeação do executável, o manifesto SHA-256 ou o segundo handoff elevado falhar, o marcador permanece para diagnóstico. Em uma nova tentativa, `update_me()` registra um aviso de atualização anterior incompleta e prossegue somente pelo fluxo de atualização novamente verificado.
+
+Após a conferência SHA-256 do destino, o segundo handoff grava os metadados da versão e remove `UpdatePending`. Uma falha na exclusão do marcador também é tratada como erro (código 27). Esses comandos se aplicam exclusivamente à identidade `CognitivaRemote` com a feature `cognitiva-remote`; RustDesk OSS e outras identidades mantêm seu comportamento original.
+
+**Limites:** o marcador é somente um indicador administrativo de estado incompleto, não um backup, rollback, assinatura criptográfica ou recuperação automática do conteúdo anterior. Operações parciais ainda podem deixar versões misturadas ou serviços parados. O fluxo de recuperação disponível nesta fase é tentar novamente a atualização com um pacote válido e conferir o resultado; não se declara uma atualização concluída enquanto `UpdatePending` não for removido. A compilação e os testes Windows permanecem adiados e o instalador não está liberado.
+
+- 2026-12-01: implementado marcador persistente `UpdatePending` na chave Cognitiva, com gravação prévia à atualização e limpeza após integridade e metadados confirmados.
