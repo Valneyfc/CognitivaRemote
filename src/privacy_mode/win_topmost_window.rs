@@ -30,6 +30,12 @@ use winapi::{
 pub(super) const PRIVACY_MODE_IMPL: &str = "privacy_mode_impl_mag";
 
 pub const ORIGIN_PROCESS_EXE: &'static str = "C:\\Windows\\System32\\RuntimeBroker.exe";
+// The privacy-mode broker is a copied Windows RuntimeBroker executable.
+ // Scope its filename to this distribution to avoid deleting or replacing
+ // the upstream RustDesk broker during upgrades and uninstallation.
+#[cfg(all(windows, feature = "cognitiva-remote"))]
+pub const WIN_TOPMOST_INJECTED_PROCESS_EXE: &'static str = "RuntimeBroker_cognitivaremote.exe";
+#[cfg(not(all(windows, feature = "cognitiva-remote")))]
 pub const WIN_TOPMOST_INJECTED_PROCESS_EXE: &'static str = "RuntimeBroker_rustdesk.exe";
 pub const INJECTED_PROCESS_EXE: &'static str = WIN_TOPMOST_INJECTED_PROCESS_EXE;
 pub(super) const PRIVACY_WINDOW_CLASS: &'static str = "RustDeskPrivacyWindowClass";
