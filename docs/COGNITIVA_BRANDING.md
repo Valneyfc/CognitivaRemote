@@ -186,3 +186,13 @@ python preprocess.py --app-name CognitivaRemote --display-name "Cognitiva Remote
 O diretório `-d` do exemplo é o padrão da árvore de empacotamento upstream e não implica que uma distribuição compilada Cognitiva esteja presente nele. O MSI Cognitiva **não foi gerado** e não está liberado para distribuição; esse comando atualmente deverá ser interrompido pelo bloqueio preventivo. O verificador `scripts/verify_cognitiva_msi_safety.py` agora confere também as declarações de identidade comercial e técnica.
 
 - 2026-12-01: separados nome técnico e nome comercial do MSI, com validação de fabricante Cognitiva, mantendo o bloqueio preventivo de instalação.
+
+## MSI: ações compartilhadas de drivers e configuração global
+
+A inspeção dos arquivos WiX identificou ações de instalação/desinstalação de **impressora remota**, remoção do **Amyuni IDD** e modificação da política global do Windows **SoftwareSASGeneration**. Essas ações podem afetar recursos utilizados por uma instalação RustDesk OSS existente.
+
+Em `res/msi/Package/Components/RustDesk.wxs`, as ações `InstallPrinter`, `InstallPrinter.SetParam`, `UninstallPrinter`, `UninstallPrinter.SetParam`, `RemoveAmyuniIdd`, `RemoveAmyuniIdd.SetParam` e `AddRegSoftwareSASGeneration` receberam uma condição que as desativa quando o produto técnico é `CognitivaRemote`. Para `RustDesk` e outros produtos, foram preservadas as condições originais. O preflight `scripts/verify_cognitiva_msi_safety.py` verifica que todas continuam condicionadas.
+
+**Restrição funcional:** o instalador Cognitiva não deverá instalar/remover esses drivers compartilhados nem alterar essa configuração SAS por esse fluxo. Funcionalidades dependentes deles precisarão de isolamento e homologação antes de serem ativadas. Ainda há outros procedimentos de instalação/desinstalação a revisar. O MSI continua **bloqueado para geração/distribuição**.
+
+- 2026-12-01: desativadas no MSI Cognitiva as ações de driver compartilhado e alteração global de SAS; validação Windows não executada.
