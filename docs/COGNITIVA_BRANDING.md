@@ -28,8 +28,8 @@ Cognitiva Remote é uma distribuição modificada do cliente de acesso remoto Ru
 
 1. Identidade da tela principal Flutter implementada em `flutter/lib/common.dart`, título desktop em `flutter/lib/main.dart` e título da janela nativa padrão em `flutter/windows/runner/main.cpp`. O nome interno retornado pelo núcleo (`bind.mainGetAppNameSync()`) e outras telas ainda precisam ser revisados.
 2. Logotipos SVG claro/escuro e ícone vetorial Cognitiva aplicados à interface Flutter padrão. O ícone nativo do runner Windows é gerado em múltiplas resoluções pelo script `scripts/generate_cognitiva_windows_icon.py`, invocado pelo CMake. Ainda é necessário validar a compilação e adequar ícones de empacotamentos e instaladores adicionais.
-3. Auditar referências a nomes de processo, caminhos, serviços, atualizador, associação de URI e assinaturas.
-4. Rever scripts existentes de empacotamento EXE/MSI, nomes de artefatos, atualização e assinatura dos binários sob controle da Cognitiva (não usar as credenciais ou o endpoint de publicação do upstream).
+3. Foi identificado que o MSI usa `res/msi/preprocess.py` e define o UpgradeCode em função de `app_name + '.exe'`. Ainda é necessário garantir coexistência, nomes de processo, caminhos, serviços, atualizador, associação de URI e assinaturas.
+4. O script `scripts/package_cognitiva_windows_preview.py` prepara um ZIP interno com manifesto SHA-256 e aviso de não distribuição. Ainda é necessário implementar e revisar os empacotamentos finais EXE/MSI, seus nomes, atualização e assinatura sob controle da Cognitiva (não usar credenciais do upstream).
 5. Testar compatibilidade com servidores OSS e mecanismos de segurança.
 6. Revisar requisitos de distribuição sob AGPL-3.0 e licenças de dependências.
 
@@ -54,3 +54,24 @@ python3 scripts/generate_cognitiva_windows_icon.py --output flutter/windows/runn
 ```
 
 A versão compilada com o nome interno original pode colidir com serviços, instalações e configurações do RustDesk no mesmo equipamento. Portanto, **não distribuir nem instalar lado a lado com o RustDesk OSS** até concluir a auditoria de coexistência, empacotamento EXE/MSI, atualizador e serviços. A alteração de ícone não é uma homologação funcional.
+
+## Empacotamento de avaliação Windows (sem instalação)
+
+O empacotador abaixo consome o **diretório Windows já compilado** pelo fluxo original e produz um ZIP para revisão técnica, com manifesto SHA-256 dos arquivos e aviso de não distribuição:
+
+```sh
+python3 scripts/package_cognitiva_windows_preview.py --source flutter/build/windows/x64/runner/Release --output-dir dist --version 1.5.3 --arch x64
+```
+
+O ZIP mantém `rustdesk.exe` e `librustdesk.dll` exatamente como compilados. Não instala, renomeia ou altera os arquivos e não substitui um instalador MSI/EXE. O script recusa diretórios sem os binários necessários e entradas com links simbólicos. Deve ser executado apenas após existir um build legítimo.
+
+### Riscos identificados no empacotamento original
+
+- `build.py` gera `rustdesk-<versão>-install.exe` e usa o executável `rustdesk.exe` internamente.
+- `res/msi/preprocess.py` gera identificadores de upgrade a partir do nome do aplicativo; a coexistência com a instalação RustDesk não pode ser presumida.
+- A compilação original também envolve assinaturas, MSI, serviços e atualizador. Não reutilizar chaves de assinatura ou endpoints do RustDesk sem autorização.
+- O pacote de avaliação não está liberado para uso em clientes nem instalação lado a lado.
+
+## Registro complementar
+
+- 2026-12-01: criado o empacotador ZIP interno de avaliação com manifesto SHA-256, sem interferir em instalação, serviços ou nomes binários do RustDesk. Build e homologação continuam pendentes.
