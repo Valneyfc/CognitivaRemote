@@ -1238,7 +1238,13 @@ pub fn get_app_name() -> String {
 
 #[inline]
 pub fn is_rustdesk() -> bool {
-    hbb_common::config::APP_NAME.read().unwrap().eq("RustDesk")
+    let app_name = hbb_common::config::APP_NAME.read().unwrap();
+    #[cfg(all(windows, feature = "cognitiva-remote"))]
+    if app_name.as_str() == "CognitivaRemote" {
+        // Preserve the standard distribution's existing non-custom behavior.
+        return true;
+    }
+    app_name.as_str() == "RustDesk"
 }
 
 #[inline]
