@@ -87,6 +87,9 @@ def blockers(root: Path) -> list[str]:
         "id_match.group(1).casefold()" in preprocess
         and "relative_path.casefold()" in preprocess
         and "uuid.uuid5(uuid.NAMESPACE_URL, identity)" in preprocess
+        and 'start_marker = "<!--$AutoComonentStart$-->"' in preprocess
+        and 'end_marker = "<!--$AutoComponentEnd$-->"' in preprocess
+        and "component_tag.sub(rewrite_component, content[:start])" in preprocess
         and "original_guid" not in preprocess[
             preprocess.index("def replace_component_guids_in_wxs("):
             preprocess.index('if __name__ == "__main__":')
