@@ -99,3 +99,11 @@ O gerador `res/msi/preprocess.py` passou a usar UUID v5 determinístico para os 
 Essa alteração **não** altera o `UpgradeCode` existente, nem resolve a coexistência por conta própria. A instalação definitiva requer configuração integrada de nome do executável, serviço, registro, diretório de dados e protocolos URI, com revisão de atualizações e desinstalação. Não produzir pacote instalável para clientes enquanto o bloqueio de auditoria permanecer.
 
 - 2026-12-01: corrigida a geração de GUIDs dos componentes MSI personalizados para evitar valores aleatórios entre compilações e manter separação por produto.
+
+## Correção de limpeza de processos no MSI
+
+Anteriormente, a ação `TerminateBrokers.SetParam` do MSI apontava incondicionalmente para `RuntimeBroker_rustdesk.exe`, mesmo nas versões com outro nome comercial. O processador MSI agora define `BrokerExecutableStem` a partir do nome do produto, eliminando espaços/caracteres incompatíveis, e usa esse identificador na ação. Para o produto upstream `RustDesk`, o nome permanece `RuntimeBroker_rustdesk.exe`; para `Cognitiva Remote`, passa a `RuntimeBroker_cognitivaremote.exe`.
+
+**Limitação:** essa mudança reduz a possibilidade de um instalador Cognitiva encerrar o broker do RustDesk original, mas não implementa um broker Cognitiva com esse nome e não libera o MSI para instalação. Ainda é necessária a adaptação coordenada dos executáveis, serviços, diretórios, protocolos e desinstalação.
+
+- 2026-12-01: removido o alvo fixo `RuntimeBroker_rustdesk.exe` dos procedimentos MSI personalizados, utilizando um identificador de processo específico do produto.
