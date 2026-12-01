@@ -1,6 +1,21 @@
 cmake_minimum_required(VERSION 3.14)
 project(runner LANGUAGES CXX)
 
+# Generate the Cognitiva Remote Windows icon using Python's standard library.
+# The resulting binary is deliberately untracked; no third-party conversion
+# utilities or unpublished logo assets are required for local/CI builds.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(COGNITIVA_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/cognitiva_remote.ico")
+execute_process(
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/generate_cognitiva_windows_icon.py"
+    --output "${COGNITIVA_ICON_PATH}"
+  RESULT_VARIABLE COGNITIVA_ICON_EXIT
+)
+if(NOT COGNITIVA_ICON_EXIT EQUAL 0 OR NOT EXISTS "${COGNITIVA_ICON_PATH}")
+  message(FATAL_ERROR "Unable to generate Cognitiva Remote Windows icon")
+endif()
+
 # Define the application target. To change its name, change BINARY_NAME in the
 # top-level CMakeLists.txt, not the value here, or `flutter run` will no longer
 # work.
