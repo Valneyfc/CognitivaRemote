@@ -66,6 +66,28 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Generated MSI payload components do not have stable GUIDs")
 
+    # Even with reparse-point checks, a cmd.exe "rd /s /q" can race against
+    # path replacement. The branded EXE must never emit recursive deletion
+    # from its uninstall format template. Residual files are intentional until
+    # a handle-based cleanup can establish ownership safely.
+    uninstall_start = windows.find("fn get_uninstall(kill_self: bool, uninstall_printer: bool)")
+    uninstall_end = windows.find("pub fn uninstall_me(", uninstall_start)
+    uninstall_body = (
+        windows[uninstall_start:uninstall_end]
+        if uninstall_start >= 0 and uninstall_end > uninstall_start else ""
+    )
+    if not (
+        'let (remove_install_tree, remove_start_menu_tree)' in uninstall_body
+        and 'cfg!(feature = "cognitiva-remote")' in uninstall_body
+        and 'crate::get_app_name() == "CognitivaRemote"' in uninstall_body
+        and '{remove_install_tree}' in uninstall_body
+        and '{remove_start_menu_tree}' in uninstall_body
+        and 'rd /s /q' in uninstall_body
+        and 'residual files require a verified cleanup' in uninstall_body
+        and '    if exist \\"{path}\\" rd /s /q' not in uninstall_body
+    ):
+        problems.append("Cognitiva EXE recursive uninstall deletion is not safely disabled")
+
     # Standalone administrative entrypoints must validate the Cognitiva
     # installation record, not merely use a default installation directory.
     ownership_checks = (
