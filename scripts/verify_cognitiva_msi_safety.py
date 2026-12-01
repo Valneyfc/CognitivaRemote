@@ -24,6 +24,7 @@ def blockers(root: Path) -> list[str]:
     cmake = source("flutter/windows/CMakeLists.txt")
     msi = source("res/msi/Package/Components/RustDesk.wxs")
     package_wxs = source("res/msi/Package/Package.wxs")
+    regs_wxs = source("res/msi/Package/Components/Regs.wxs")
     preprocess = source("res/msi/preprocess.py")
     native = source("flutter/windows/runner/main.cpp")
     windows = source("src/platform/windows.rs")
@@ -37,6 +38,32 @@ def blockers(root: Path) -> list[str]:
     service_control = source("flutter/windows/runner/service_control.h")
 
     problems = []
+    # Migration of legacy MSI/EXE uninstall entries must not remove entries
+    # owned by another RustDesk installation in the branded distribution.
+    for component_id in (
+        "Product.Registry.RemoveLegacyUninstall64",
+        "Product.Registry.RemoveLegacyUninstall32",
+    ):
+        component = re.search(
+            rf'<Component\\b[^>]*\\bId="{re.escape(component_id)}"[^>]*>',
+            regs_wxs,
+        )
+        if not component or (
+            '$(var.Product)' not in component.group(0)
+            or 'CognitivaRemote' not in component.group(0)
+        ):
+            problems.append(f"Unscoped MSI legacy registry deletion: {component_id}")
+
+    # Generated payload components must not take random GUIDs or depend on the
+    # order in which os.walk/glob enumerates files on a build host.
+    if not (
+        "rustdesk-msi-generated-file/" in preprocess
+        and "relative.casefold()" in preprocess
+        and 'Guid="{file_guid}"' in preprocess
+        and 'Guid="{uuid.uuid4()}"' not in preprocess
+    ):
+        problems.append("Generated MSI payload components do not have stable GUIDs")
+
     # The legacy cleanup action recursively removes generated files from the
     # installation directory. Do not run it for the branded distribution until
     # that directory's ownership and cleanup scope have been reviewed.
