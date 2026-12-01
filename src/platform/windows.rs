@@ -3995,6 +3995,15 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
         format!("{}{}", reg_cmd_main, reg_cmd_msi)
     };
 
+    // Only mark the Cognitiva EXE version as updated AFTER the installed
+    // payload passes verification. The original upstream/MSI flow is retained.
+    let (early_registry_update, deferred_registry_update) =
+        if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+            (String::new(), reg_cmd)
+        } else {
+            (reg_cmd, String::new())
+        };
+
     let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
     let restore_service_cmd = if is_service_running {
         format!("sc start {}", &app_name)
@@ -4064,7 +4073,7 @@ taskkill /F /IM {app_name}.exe{filter}
 {copy_exe}
 {rename_exe}
 {copy_update_manifest}
-{reg_cmd}
+{early_registry_update}
 {remove_meta_toml}
 {restore_service_cmd}
 {uninstall_printer_cmd}
@@ -4159,6 +4168,23 @@ taskkill /F /IM {app_name}.exe{filter}
             verified.files_verified,
             verified.bytes_verified
         );
+    }
+
+    // This second elevated handoff updates registry version metadata only
+    // after the file verification succeeds. A failure remains an error.
+    if !deferred_registry_update.is_empty() {
+        let checked_registry_commands = deferred_registry_update
+            .lines()
+            .map(|line| {
+                if line.trim_start().starts_with("reg add ") {
+                    format!("{line} || exit /b 25")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        run_cmds(checked_registry_commands, debug, "update_registry")?;
     }
 
     std::thread::sleep(std::time::Duration::from_millis(2000));
