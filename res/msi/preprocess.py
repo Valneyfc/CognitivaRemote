@@ -255,7 +255,9 @@ def gen_pre_vars(args, dist_dir):
         broker_executable_stem = re.sub(r"[^a-z0-9]", "", app_name.lower())
         if not broker_executable_stem:
             raise ValueError("Invalid product broker executable stem")
-        display_name = args.display_name if args.display_name is not None else args.app_name
+        display_name = args.display_name
+        if display_name is None:
+            display_name = "Cognitiva Remote" if app_name == "CognitivaRemote" else app_name
         if not display_name or any(char in display_name for char in '<>&"'):
             raise ValueError("Invalid display name for WiX XML")
 
@@ -265,7 +267,7 @@ def gen_pre_vars(args, dist_dir):
             f'{indent}<?define Manufacturer="{args.manufacturer}" ?>\n',
             f'{indent}<?define Product="{args.app_name}" ?>\n',
             f'{indent}<?define ProductDisplayName="{display_name}" ?>\n',
-            f'{indent}<?define Description="{args.app_name} Installer" ?>\n',
+            f'{indent}<?define Description="{display_name} Installer" ?>\n',
             f'{indent}<?define ProductLower="{args.app_name.lower()}" ?>\n',
             f'{indent}<?define BrokerExecutableStem="{broker_executable_stem}" ?>\n',
             f'{indent}<?define RegKeyRoot=".$(var.ProductLower)" ?>\n',
