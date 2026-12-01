@@ -26,7 +26,7 @@ Cognitiva Remote é uma distribuição modificada do cliente de acesso remoto Ru
 
 ## Pendências antes de publicar instaladores
 
-1. Adaptar a identidade efetivamente apresentada pelo núcleo, janelas e telas Flutter; o nome pode vir de `bind.mainGetAppNameSync()`.
+1. Identidade inicial da tela principal Flutter implementada em `flutter/lib/common.dart` e título Flutter desktop em `flutter/lib/main.dart`. Ainda é necessário revisar o nome fornecido pelo núcleo (`bind.mainGetAppNameSync()`), a janela nativa e outras telas.
 2. Produzir e aplicar logotipo, ícones e recursos de instalador próprios.
 3. Auditar referências a nomes de processo, caminhos, serviços, atualizador, associação de URI e assinaturas.
 4. Configurar a compilação e assinatura dos artefatos sob controle da Cognitiva.
@@ -36,3 +36,4 @@ Cognitiva Remote é uma distribuição modificada do cliente de acesso remoto Ru
 ## Registro de alterações
 
 - 2026-12-01: criada a organização de branches `develop` e `feature/branding`; ajustados os metadados Windows do nome comercial e documentados os limites da personalização.
+- 2026-12-01: adicionada identidade textual Cognitiva Remote na tela inicial padrão e título Flutter para desktop. Clientes com branding customizado continuam utilizando seu fluxo de logo e nome existente. A interface ainda requer compilação e revisão visual.
