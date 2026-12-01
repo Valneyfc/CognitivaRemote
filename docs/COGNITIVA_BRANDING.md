@@ -251,3 +251,13 @@ No mesmo perfil, a constante `COGNITIVA_REGISTRY_ROOT` aponta para `Software\\Co
 A auditoria estática `scripts/verify_cognitiva_msi_safety.py` confere a concordância explícita das definições entre núcleo e WiX. Os demais bloqueios de empacotamento continuam ativos: **não foi compilado, gerado ou homologado um instalador Cognitiva.**
 
 - 2026-12-01: sincronizadas as identidades técnicas de serviço e registro entre Rust Windows e MSI e reforçado o preflight para detectar divergências.
+
+## EXE Windows: primeira instalação e impressora compartilhada
+
+A revisão de `src/platform/windows.rs::install_me()` detectou que o instalador EXE sempre chamava `get_uninstall(false, false)`, embora a proteção de desinstalação Cognitiva exigisse uma entrada de instalação própria. Em uma máquina sem Cognitiva instalada, isso impediria até a preparação da primeira instalação. A rotina agora utiliza um comando de desinstalação vazio quando o perfil `cognitiva-remote` com identidade `CognitivaRemote` não encontra `InstallLocation` próprio; em atualizações de instalação já registrada, permanece a validação conservadora da remoção existente. O código upstream e demais identidades preservam o fluxo anterior.
+
+Também foi encontrada uma operação independente do MSI: o instalador EXE invocava `--install-remote-printer` ou `--uninstall-remote-printer` conforme opções e versão do Windows. Essa manipulação do driver compartilhado foi desativada para a distribuição padrão `CognitivaRemote`; outras identidades preservam o comportamento prévio. O preflight foi ampliado para conferir a presença dessas proteções no código.
+
+**Limites:** as alterações não liberam o instalador, não provam isolamento de arquivos/diretórios nem impedem outros procedimentos administrativos de instalar/remover drivers. Ainda faltam a revisão global dos pontos de entrada, a conclusão do empacotamento e a homologação no Windows. Nenhum build ou teste de execução foi realizado.
+
+- 2026-12-01: corrigida a preparação da primeira instalação EXE e bloqueada a manipulação do driver de impressora compartilhado pelo instalador padrão Cognitiva.
