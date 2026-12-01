@@ -29,6 +29,8 @@ def blockers(root: Path) -> list[str]:
     broker = source("src/privacy_mode/win_topmost_window.rs")
     core = source("src/core_main.rs")
     cargo = source("Cargo.toml")
+    common = source("src/common.rs")
+    updater = source("src/updater.rs")
 
     problems = []
     if not re.search(r'set\(BINARY_NAME\s+"cognitivaremote"\)', cmake, re.I):
@@ -48,6 +50,13 @@ def blockers(root: Path) -> list[str]:
         and 'COGNITIVA_REMOTE_BUILD' in build
     ):
         problems.append("Cognitiva runtime build identity feature is not synchronized")
+    if not (
+        'feature = "cognitiva-remote"' in common
+        and 'clear_software_update_url();' in common
+        and 'feature = "cognitiva-remote"' in updater
+        and 'Cognitiva Remote updates are disabled' in updater
+    ):
+        problems.append("Cognitiva update channel is not isolated from upstream")
     # Service dispatcher and MSI service installer MUST agree on one distinct
     # product-specific service identity. A display-only rename does not count.
     if "COGNITIVA_SERVICE_NAME" not in windows:
