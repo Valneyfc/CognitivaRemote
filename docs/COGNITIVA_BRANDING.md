@@ -206,3 +206,13 @@ A ação `RemoveRuntimeGeneratedFiles` e sua configuração `RemoveRuntimeGenera
 O verificador `scripts/verify_cognitiva_msi_safety.py` exige a condição específica de proteção da limpeza e a derivação de GUID por identidade estável. **Esta é uma revisão de código-fonte, não uma validação de instalação ou um instalador liberado.** A remoção de arquivos residuais no produto Cognitiva ainda precisa de implementação de escopo estrito e validação no Windows.
 
 - 2026-12-01: corrigida a não idempotência dos GUIDs WiX personalizados; desabilitada a ação genérica de limpeza de arquivos para o produto técnico CognitivaRemote; build e homologação não realizados.
+
+## MSI: componentes gerados e migração do registro legado
+
+O pré-processador ainda utilizava `uuid.uuid4()` para os componentes de arquivos gerados a partir do diretório de distribuição. Essa aleatoriedade invalidava a estabilidade dos identificadores em recompilações, mesmo depois da correção dos componentes declarados diretamente nos arquivos WiX. Agora esses componentes usam UUID v5 derivado do **nome técnico do produto** e do **caminho relativo do arquivo de distribuição**, independentemente da ordem em que os arquivos são enumerados.
+
+Os componentes `Product.Registry.RemoveLegacyUninstall64` e `Product.Registry.RemoveLegacyUninstall32`, em `res/msi/Package/Components/Regs.wxs`, foram condicionados para não executar a exclusão de registros legados quando o produto é `CognitivaRemote`. Esse comportamento é deliberado: o instalador Cognitiva não deve assumir propriedade de entradas antigas ou de outra instalação. Para os produtos upstream, as condições anteriores permanecem válidas.
+
+O preflight `scripts/verify_cognitiva_msi_safety.py` verifica a presença dessas condições e da geração estável de GUIDs. A alteração não confirma que todos os registros e arquivos residuais já estão isolados. O MSI permanece bloqueado para publicação e faltam a compilação Windows, a análise de atualização/desinstalação e a homologação de coexistência.
+
+- 2026-12-01: GUIDs estáveis para componentes gerados dinamicamente e bloqueio de migração legada de registros de desinstalação para Cognitiva; sem compilação nem homologação.
