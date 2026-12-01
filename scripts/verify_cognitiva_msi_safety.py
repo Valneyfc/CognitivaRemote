@@ -37,6 +37,29 @@ def blockers(root: Path) -> list[str]:
     service_control = source("flutter/windows/runner/service_control.h")
 
     problems = []
+    # The legacy cleanup action recursively removes generated files from the
+    # installation directory. Do not run it for the branded distribution until
+    # that directory's ownership and cleanup scope have been reviewed.
+    for action in ("RemoveRuntimeGeneratedFiles", "RemoveRuntimeGeneratedFiles.SetParam"):
+        match = re.search(
+            rf'<Custom Action="{re.escape(action)}"[^>]*Condition="([^"]+)"',
+            msi,
+        )
+        if not match or '$(var.Product)' not in match.group(1):
+            problems.append(f"Unscoped MSI generated-file cleanup: {action}")
+
+    # Re-running the WiX preprocessor must not produce different component
+    # GUIDs for the same product and component Id.
+    if not (
+        "id_match.group(1).casefold()" in preprocess
+        and "relative_path.casefold()" in preprocess
+        and "uuid.uuid5(uuid.NAMESPACE_URL, identity)" in preprocess
+        and "original_guid" not in preprocess[
+            preprocess.index("def replace_component_guids_in_wxs("):
+            preprocess.index('if __name__ == "__main__":')
+        ]
+    ):
+        problems.append("Branded MSI component GUIDs are not derived from stable component IDs")
     # Shared Windows components can belong to an existing RustDesk install.
     # Their installation/removal must remain disabled for the Cognitiva MSI
     # until ownership and coexistence have been tested.
