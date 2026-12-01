@@ -531,9 +531,9 @@ def replace_component_guids_in_wxs(app_name):
     would hash the previously generated GUID and change it on every run.
     """
     package_dir = Path(__file__).resolve().parent / "Package"
-    component_tag = re.compile(r"<Component\\b[^>]*>")
-    component_id = re.compile(r'\\bId="([^"]+)"')
-    component_guid = re.compile(r'\\bGuid="([^"]+)"')
+    component_tag = re.compile(r"<Component\b[^>]*>")
+    component_id = re.compile(r'\bId="([^"]+)"')
+    component_guid = re.compile(r'\bGuid="([^"]+)"')
 
     for file_path in package_dir.glob("**/*.wxs"):
         relative_path = file_path.relative_to(package_dir).as_posix()
