@@ -196,3 +196,13 @@ Em `res/msi/Package/Components/RustDesk.wxs`, as ações `InstallPrinter`, `Inst
 **Restrição funcional:** o instalador Cognitiva não deverá instalar/remover esses drivers compartilhados nem alterar essa configuração SAS por esse fluxo. Funcionalidades dependentes deles precisarão de isolamento e homologação antes de serem ativadas. Ainda há outros procedimentos de instalação/desinstalação a revisar. O MSI continua **bloqueado para geração/distribuição**.
 
 - 2026-12-01: desativadas no MSI Cognitiva as ações de driver compartilhado e alteração global de SAS; validação Windows não executada.
+
+## MSI: GUIDs idempotentes e limpeza genérica desabilitada
+
+A geração dos GUIDs WiX em `res/msi/preprocess.py` foi corrigida para obter UUID v5 a partir de **nome técnico do produto, caminho relativo do arquivo WiX e `Component Id`**. A implementação anterior utilizava o GUID presente no arquivo como entrada; na segunda execução, podia gerar outro GUID em cima do GUID já substituído. Agora a mesma combinação de produto e componente deve produzir a mesma identidade mesmo que o pré-processamento seja executado repetidas vezes. A separação de componentes entre produtos personalizados permanece.
+
+A ação `RemoveRuntimeGeneratedFiles` e sua configuração `RemoveRuntimeGeneratedFiles.SetParam`, em `res/msi/Package/Components/RustDesk.wxs`, foram desabilitadas para `CognitivaRemote`. A rotina de limpeza genérica recursiva ainda não tem escopo de propriedade homologado para coexistência e não deve ser usada no instalador Cognitiva antes de revisão específica. As ações upstream de RustDesk e demais produtos mantêm suas condições originais.
+
+O verificador `scripts/verify_cognitiva_msi_safety.py` exige a condição específica de proteção da limpeza e a derivação de GUID por identidade estável. **Esta é uma revisão de código-fonte, não uma validação de instalação ou um instalador liberado.** A remoção de arquivos residuais no produto Cognitiva ainda precisa de implementação de escopo estrito e validação no Windows.
+
+- 2026-12-01: corrigida a não idempotência dos GUIDs WiX personalizados; desabilitada a ação genérica de limpeza de arquivos para o produto técnico CognitivaRemote; build e homologação não realizados.
