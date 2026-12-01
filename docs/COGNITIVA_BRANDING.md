@@ -144,3 +144,11 @@ O broker criado pelo modo de privacidade em `src/privacy_mode/win_topmost_window
 O script `scripts/verify_cognitiva_msi_safety.py` também confere a presença da identidade de broker específica e das declarações básicas da feature no núcleo e build. Esse verificador permanece **bloqueante** porque ainda existem dependências de serviço, registro, atualizador e empacotamento que precisam de separação e verificação real. A alteração não habilita nem automatiza acesso remoto, nem modifica os mecanismos de consentimento ou autorização.
 
 - 2026-12-01: broker de privacidade Windows isolado por feature de compilação e auditoria estática ampliada; nenhuma compilação ou instalação executada.
+
+## Isolamento do canal de atualização (Windows)
+
+Foi detectado que `src/common.rs::do_check_software_update()` consultava o serviço de versões do RustDesk OSS e que `src/updater.rs::check_update()` poderia processar e executar o instalador retornado por esse fluxo. No perfil `cognitiva-remote`, para a identidade padrão `CognitivaRemote`, a consulta agora limpa o URL de atualização e retorna sem consultar o servidor upstream. O atualizador também retorna sem baixar ou executar instaladores do RustDesk.
+
+Esse bloqueio vale tanto para verificações agendadas quanto para o caminho de solicitação manual que usa `check_update()`. A funcionalidade de atualização Cognitiva permanece **desabilitada** até existir canal específico, verificação criptográfica, assinatura e homologação. Clientes personalizados assinados, com nomes diferentes, preservam o fluxo existente. O verificador `scripts/verify_cognitiva_msi_safety.py` passa a exigir a presença dessas proteções.
+
+- 2026-12-01: bloqueada a utilização do canal de atualização RustDesk upstream no runtime padrão Cognitiva Windows; nenhuma atualização, compilação ou teste foi executado nesta etapa.
