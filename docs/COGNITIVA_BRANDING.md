@@ -373,3 +373,13 @@ Após a conferência SHA-256 do destino, o segundo handoff grava os metadados da
 **Limites:** o marcador é somente um indicador administrativo de estado incompleto, não um backup, rollback, assinatura criptográfica ou recuperação automática do conteúdo anterior. Operações parciais ainda podem deixar versões misturadas ou serviços parados. O fluxo de recuperação disponível nesta fase é tentar novamente a atualização com um pacote válido e conferir o resultado; não se declara uma atualização concluída enquanto `UpdatePending` não for removido. A compilação e os testes Windows permanecem adiados e o instalador não está liberado.
 
 - 2026-12-01: implementado marcador persistente `UpdatePending` na chave Cognitiva, com gravação prévia à atualização e limpeza após integridade e metadados confirmados.
+
+## Windows EXE: diagnóstico de atualização incompleta na inicialização
+
+O `bootstrap()` da distribuição `cognitiva-remote` agora chama `inspect_cognitiva_pending_update()`. A rotina somente consulta a chave de instalação específica de `CognitivaRemote`. Sem o marcador `UpdatePending`, não executa inventário adicional. Quando o valor é `1`, registra um aviso, valida o registro e o caminho da instalação e tenta comparar o manifesto SHA-256 com os arquivos instalados. Se a comparação passar, informa que os arquivos atuais são consistentes, mas os metadados da atualização ainda não foram confirmados. Se falhar, registra que o estado do pacote não foi validado. Outros valores não vazios são tratados como estado desconhecido, para revisão administrativa.
+
+A inspeção **não apaga, substitui, reinicia serviços, atualiza metadados nem remove o marcador**. Não equipara integridade atual à conclusão da atualização. Uma nova tentativa em `update_me()` aceita somente o valor ausente ou `1`; valores inesperados bloqueiam a atualização antes dos comandos de alteração do sistema. O comportamento de RustDesk OSS e de outras identidades permanece inalterado.
+
+**Pendências:** o diagnóstico é registrado em logs, não representa recuperação automática nem rollback. Quando há arquivos inconsistentes, a reparação exige uma atualização controlada com origem válida e homologada. A verificação poderá ser custosa em pacotes grandes, pois calcula hashes durante inicializações com atualização pendente. É necessário validar comportamento, permissões, desempenho e comunicação ao usuário durante homologação. Nenhum build ou teste Windows foi executado nesta etapa.
+
+- 2026-12-01: incluído diagnóstico somente de leitura de `UpdatePending` na inicialização e recusa de valores persistentes inesperados durante novas tentativas de atualização.
