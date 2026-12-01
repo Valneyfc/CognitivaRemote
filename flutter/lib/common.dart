@@ -3890,6 +3890,15 @@ Widget loadLogo() =>
     bind.isCustomClient() ? const _Logo() : const _CognitivaLogo();
 
 Widget loadIcon(double size) {
+  if (!bind.isCustomClient()) {
+    return SvgPicture.asset(
+      'assets/cognitiva_remote_icon.svg',
+      width: size,
+      height: size,
+      semanticsLabel: 'Cognitiva Remote',
+    );
+  }
+  // Preserve custom-client icon resolution and existing asset fallbacks.
   return Image.asset('assets/icon.png',
       width: size,
       height: size,
