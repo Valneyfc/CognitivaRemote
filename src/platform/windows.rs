@@ -1650,6 +1650,15 @@ fn get_after_install(
             .get_value("FIREWALLRULES")
     });
     let nested_exe = escape_nested_cmd_ampersands(exe);
+    // Do not permanently change the system-wide SAS policy when installing
+    // Cognitiva beside RustDesk. A trusted service can use existing policy.
+    let set_sas_policy = if cfg!(feature = "cognitiva-remote")
+        && app_name == "CognitivaRemote"
+    {
+        ""
+    } else {
+        "reg add HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System /f /v SoftwareSASGeneration /t REG_DWORD /d 1"
+    };
 
     // reg delete HKEY_CURRENT_USER\Software\Classes for
     // https://github.com/rustdesk/rustdesk/commit/f4bdfb6936ae4804fc8ab1cf560db192622ad01a
@@ -1703,7 +1712,7 @@ fn get_after_install(
     netsh advfirewall firewall add rule name=\"{app_name} Service\" dir=in action=allow program=\"{exe}\" enable=yes
     )
     {create_service}
-    reg add HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System /f /v SoftwareSASGeneration /t REG_DWORD /d 1
+    {set_sas_policy}
     ", create_service=get_create_service(&exe))
 }
 
@@ -2029,7 +2038,13 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
     if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" del /f /q \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\"
     ",
         before_uninstall=get_before_uninstall(kill_self)?,
-        uninstall_amyuni_idd=get_uninstall_amyuni_idd(),
+        uninstall_amyuni_idd=if cfg!(feature = "cognitiva-remote")
+            && crate::get_app_name() == "CognitivaRemote"
+        {
+            String::new()
+        } else {
+            get_uninstall_amyuni_idd()
+        },
         app_name = crate::get_app_name(),
     ))
 }
@@ -3762,7 +3777,12 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
     // No need to check the install option here, `is_rd_printer_installed` rarely fails.
     let is_printer_installed = remote_printer::is_rd_printer_installed(&app_name).unwrap_or(false);
     // Do nothing if the printer is not installed or failed to query if the printer is installed.
-    let (uninstall_printer_cmd, install_printer_cmd) = if is_printer_installed {
+    let (uninstall_printer_cmd, install_printer_cmd) =
+        if cfg!(feature = "cognitiva-remote")
+            && app_name == "CognitivaRemote"
+        {
+            ("".to_owned(), "".to_owned())
+        } else if is_printer_installed {
         (
             format!("\"{}\" --uninstall-remote-printer", &src_exe),
             format!("\"{}\" --install-remote-printer", &src_exe),
