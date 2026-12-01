@@ -23,6 +23,13 @@ pub(super) fn build_source_manifest(source_dir: &Path) -> ResultType<Vec<u8>> {
     if !source_dir.is_absolute() {
         bail!("Cognitiva source bundle must have an absolute directory");
     }
+    // The source root and all of its parents must be real directories too.
+    for ancestor in source_dir.ancestors() {
+        let meta = fs::symlink_metadata(ancestor)?;
+        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            bail!("Cognitiva source bundle has a redirected ancestor");
+        }
+    }
     let mut pending = vec![source_dir.to_owned()];
     let mut files = Vec::new();
     let mut total_bytes = 0u64;
@@ -210,7 +217,6 @@ fn check_regular_ancestors(path: &Path, root: &Path) -> ResultType<()> {
         if component != path && !metadata.is_dir() {
             bail!("Cognitiva installed payload ancestor is not a directory");
         }
-        if component == root { break; }
     }
     Ok(())
 }
