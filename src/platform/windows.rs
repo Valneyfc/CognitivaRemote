@@ -4115,6 +4115,13 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
             std::path::Path::new(&path),
             &bytes,
         )?;
+        // The manifest lists the renamed final EXE, but XCOPY first writes
+        // its original basename. The broker copy is also an auxiliary write.
+        ownership_manifest::preflight_update_auxiliary_destinations(
+            std::path::Path::new(&path),
+            std::path::Path::new(&src_exe),
+            win_topmost_window::INJECTED_PROCESS_EXE,
+        )?;
         let staging_path = installer_handoff::directory::path()?.with_extension("json");
         Some(installer_files::ProtectedInstallFile::new(&staging_path, &bytes)?)
     } else {
