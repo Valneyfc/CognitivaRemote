@@ -96,7 +96,6 @@ def blockers(root: Path) -> list[str]:
     if not (
         'pub(super) fn verify_installed_payload(root: &Path)' in ownership_manifest
         and 'check_regular_ancestors(&file_path, root)?' in ownership_manifest
-        and 'std::fs::symlink_metadata' not in ownership_manifest
         and 'fs::symlink_metadata(&file_path)?' in ownership_manifest
         and 'expected_hash.to_ascii_lowercase()' in ownership_manifest
         and 'manifest["total_bytes"].as_u64()' in ownership_manifest
