@@ -31,6 +31,8 @@ def blockers(root: Path) -> list[str]:
     cargo = source("Cargo.toml")
     common = source("src/common.rs")
     updater = source("src/updater.rs")
+    runner_cmake = source("flutter/windows/runner/CMakeLists.txt")
+    service_control = source("flutter/windows/runner/service_control.h")
 
     problems = []
     if not re.search(r'set\(BINARY_NAME\s+"cognitivaremote"\)', cmake, re.I):
@@ -57,6 +59,13 @@ def blockers(root: Path) -> list[str]:
         and 'Cognitiva Remote updates are disabled' in updater
     ):
         problems.append("Cognitiva update channel is not isolated from upstream")
+    if not (
+        "COGNITIVA_REMOTE_DISTRIBUTION=1" in runner_cmake
+        and "defined(COGNITIVA_REMOTE_DISTRIBUTION)" in service_control
+        and '_wcsicmp(args[3], L"CognitivaRemote")' in service_control
+        and 'IsCognitivaExecutablePath(args[4])' in service_control
+    ):
+        problems.append("Native Cognitiva service-control guard is missing or not compile-scoped")
     # Service dispatcher and MSI service installer MUST agree on one distinct
     # product-specific service identity. A display-only rename does not count.
     if "COGNITIVA_SERVICE_NAME" not in windows:
