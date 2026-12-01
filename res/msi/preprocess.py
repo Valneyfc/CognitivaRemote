@@ -186,11 +186,20 @@ def insert_components_between_tags(lines, index_start, app_name, dist_dir, templ
                 if condition:
                     condition_attr = f' Condition="{condition} = 1"'
 
+            # Generated file components need stable GUIDs too. Namespace by
+            # product and path relative to the distributable root, not by
+            # enumeration order (which varies with filesystem traversal).
+            component_identity = (
+                f"rustdesk-msi-generated-file/{app_name.casefold()}/"
+                f"{relative.casefold()}"
+            )
+            file_guid = uuid.uuid5(uuid.NAMESPACE_URL, component_identity)
+
             # Don't generate Component Id and File Id like 'Component_{idx}' and 'File_{idx}'
             # because it will cause error
             # "Error WIX0130	The primary key 'xxxx' is duplicated in table 'Directory'"
             to_insert_lines = f"""
-{indent}<Component Guid="{uuid.uuid4()}" {dir_attr}{condition_attr}>
+{indent}<Component Guid="{file_guid}" {dir_attr}{condition_attr}>
 {indent}{g_indent_unit}<File Source="{file_path.as_posix()}" KeyPath="yes" Checksum="yes"{disk_attr} />
 {indent}</Component>
 """
