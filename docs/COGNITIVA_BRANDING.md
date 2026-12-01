@@ -291,3 +291,13 @@ Os pontos `get_uninstall()`, `run_before_uninstall()` e `update_me()` agora cons
 O preflight `scripts/verify_cognitiva_msi_safety.py` inspeciona a presença dessas chamadas nos cinco pontos. **Limite de segurança:** checar nomes e presença de arquivos não comprova a posse criptográfica, não elimina riscos de substituição de caminhos por junções/reparse points e não equivale à homologação de instalação/desinstalação. O instalador permanece bloqueado e não foi compilado.
 
 - 2026-12-01: centralizada a validação da instalação Cognitiva e aplicada às operações de atualização, pré-desinstalação, remoção e instalação de serviço.
+
+## Windows: rejeição de redirecionamentos no diretório de instalação
+
+A função `verify_cognitiva_own_installation()` foi reforçada para não confiar apenas no nome final do diretório e na presença do executável. Ela agora exige caminho absoluto sem componentes relativos `.` ou `..`, verifica o registro de instalação próprio e rejeita pontos de nova análise (*reparse points*, incluindo redirecionamentos por junção/symlink) em cada ancestral do diretório. A verificação do executável `CognitivaRemote.exe` passou a utilizar `symlink_metadata` e a recusar um executável redirecionado.
+
+As verificações são executadas antes da preparação das ações administrativas já protegidas: atualização, pré-desinstalação, desinstalação e gestão do serviço. Em caso de falha de leitura de metadados, a operação não continua. O preflight estático do MSI exige a presença desses controles.
+
+**Limite importante:** essa validação de caminhos é uma defesa preventiva, mas não elimina uma corrida de troca de diretório entre a verificação e comandos posteriores (`TOCTOU`). É necessária uma revisão do fluxo de exclusão por handles e a homologação Windows para comprovar a segurança da remoção. Nenhum instalador foi liberado, compilado ou testado nesta etapa.
+
+- 2026-12-01: adicionada rejeição de caminhos não absolutos, componentes relativos e reparse points antes das ações administrativas Cognitiva.
