@@ -23,6 +23,8 @@ def blockers(root: Path) -> list[str]:
 
     cmake = source("flutter/windows/CMakeLists.txt")
     msi = source("res/msi/Package/Components/RustDesk.wxs")
+    package_wxs = source("res/msi/Package/Package.wxs")
+    preprocess = source("res/msi/preprocess.py")
     native = source("flutter/windows/runner/main.cpp")
     windows = source("src/platform/windows.rs")
     build = source("build.py")
@@ -35,6 +37,13 @@ def blockers(root: Path) -> list[str]:
     service_control = source("flutter/windows/runner/service_control.h")
 
     problems = []
+    if not (
+        'Name="$(var.ProductDisplayName)"' in package_wxs
+        and 'define ProductDisplayName=' in preprocess
+        and 'app_name != "CognitivaRemote"' in preprocess
+        and 'args.manufacturer != "Cognitiva Software"' in preprocess
+    ):
+        problems.append("MSI display identity is not separated from technical identifiers")
     if not re.search(r'set\(BINARY_NAME\s+"cognitivaremote"\)', cmake, re.I):
         problems.append("Executable is not independently named cognitivaremote.exe")
     if 'LoadLibraryA("librustdesk.dll")' not in native:
