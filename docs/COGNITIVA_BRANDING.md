@@ -136,3 +136,11 @@ python build.py --portable --flutter --skip-portable-pack
 A presença dessa feature não significa que todos os utilitários e serviços auxiliares estejam isolados. A verificação do MSI permanece bloqueada por projeto, inclusive porque os scripts de distribuição, o broker e a cadeia de atualização ainda exigem auditoria. Não executar a instalação em produção nem distribuir esse build sem testes e revisão de segurança.
 
 - 2026-12-01: implementado o perfil Windows `cognitiva-remote` opt-in, título nativo legível, executável de build próprio, proteção contra o empacotamento instalável e desativação de fallback de registro RustDesk neste perfil. **Nenhum build foi executado.**
+
+## Isolamento do broker de privacidade Windows
+
+O broker criado pelo modo de privacidade em `src/privacy_mode/win_topmost_window.rs` utilizava o nome fixo `RuntimeBroker_rustdesk.exe`. A feature Windows `cognitiva-remote` agora seleciona `RuntimeBroker_cognitivaremote.exe`, preservando `RuntimeBroker_rustdesk.exe` nos builds originais e clientes que não usam essa feature. As rotinas nativas existentes que referenciam `WIN_TOPMOST_INJECTED_PROCESS_EXE` passam a receber o nome correspondente ao perfil de compilação.
+
+O script `scripts/verify_cognitiva_msi_safety.py` também confere a presença da identidade de broker específica e das declarações básicas da feature no núcleo e build. Esse verificador permanece **bloqueante** porque ainda existem dependências de serviço, registro, atualizador e empacotamento que precisam de separação e verificação real. A alteração não habilita nem automatiza acesso remoto, nem modifica os mecanismos de consentimento ou autorização.
+
+- 2026-12-01: broker de privacidade Windows isolado por feature de compilação e auditoria estática ampliada; nenhuma compilação ou instalação executada.
