@@ -66,6 +66,26 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Generated MSI payload components do not have stable GUIDs")
 
+    # XCOPY does not record payload ownership. The Cognitiva uninstall can
+    # inventory residues, but must not delete unproven files or follow links.
+    inventory_start = windows.find("fn inventory_cognitiva_residual_files()")
+    inventory_end = windows.find("fn verify_cognitiva_own_installation()", inventory_start)
+    inventory_body = (
+        windows[inventory_start:inventory_end]
+        if inventory_start >= 0 and inventory_end > inventory_start else ""
+    )
+    if not (
+        'verify_cognitiva_own_installation()?;' in inventory_body
+        and 'std::fs::read_dir(&dir)?' in inventory_body
+        and 'std::fs::symlink_metadata(item.path())?' in inventory_body
+        and 'FILE_ATTRIBUTE_REPARSE_POINT' in inventory_body
+        and 'MAX_INVENTORY_ENTRIES' in inventory_body
+        and 'inventory_cognitiva_residual_files()?;' in windows
+        and 'std::fs::remove_dir_all' not in inventory_body
+        and 'std::fs::remove_file' not in inventory_body
+    ):
+        problems.append("Cognitiva residual inventory is missing or unsafe")
+
     # Even with reparse-point checks, a cmd.exe "rd /s /q" can race against
     # path replacement. The branded EXE must never emit recursive deletion
     # from its uninstall format template. Residual files are intentional until
