@@ -393,3 +393,13 @@ A geração `build_source_manifest(source_dir, source_exe)` agora exige que o ex
 A correção viabiliza uma nova tentativa de atualização com pacote corretamente identificado sem desabilitar `UpdatePending`, sem ignorar falhas de integridade e sem modificar o RustDesk OSS. **Não foi implementado rollback nem exclusão de resíduos nesta etapa.** Uma atualização parcial exige nova tentativa com pacote válido e supervisão; o marcador só é removido depois das verificações e da gravação da versão. O preflight estático foi atualizado, mas compilação e homologação Windows permanecem pendentes.
 
 - 2026-12-01: corrigido o mapeamento do executável renomeado no manifesto da instalação/atualização Cognitiva, com rejeição de colisões de caminhos antes da execução.
+
+## Windows EXE: pré-verificação de conflitos no destino da atualização
+
+A atualização EXE Cognitiva passou a chamar `ownership_manifest::preflight_update_destination()` **antes de preparar o handoff elevado**. O procedimento recebe o novo manifesto de origem, valida sua identidade, contagem e caminhos relativos, inspeciona o diretório da instalação existente e todos os componentes de caminho dos arquivos previstos. Ele recusa pontos de nova análise (*reparse points*), arquivos comuns onde deveria haver diretórios, diretórios onde deveria haver arquivos e entradas de manifesto duplicadas ou inseguras.
+
+A inspeção é estritamente de leitura: não cria arquivos, não remove conteúdo existente, não altera serviços e não modifica registros. Um alvo ainda inexistente pode ser criado posteriormente pelo instalador; o pré-verificador não interpreta isso como autorização de propriedade. O manifesto existente deve ser um arquivo regular. Quando a verificação encontra um conflito, `update_me()` retorna erro **antes de parar o serviço ou marcar `UpdatePending`**.
+
+**Limite de segurança:** essa análise é preventiva, mas não impede que outro processo substitua um diretório depois da inspeção e antes do `XCOPY` (TOCTOU). Não há rollback transacional nem limpeza automática. O fluxo de recuperação de atualizações incompletas ainda exige pacote de origem válido; os mecanismos de proteção por handles e a homologação Windows permanecem pendentes. Nenhuma compilação ou execução de testes foi realizada.
+
+- 2026-12-01: adicionada validação não destrutiva de conflitos e redirecionamentos no destino antes da atualização EXE Cognitiva.
