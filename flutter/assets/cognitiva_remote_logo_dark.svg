@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 76" role="img" aria-label="Cognitiva Remote">
+  <title>Cognitiva Remote</title>
+  <g fill="none" stroke="#328CE5" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="7" y="8" width="56" height="41" rx="7"/>
+    <path d="M19 21h32v18H19z" stroke-width="2.4"/>
+    <path d="M35 49v9m-13 0h26"/>
+    <path d="M26 30l6-6 6 6m-6-6v12"/>
+  </g>
+  <text x="77" y="36" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="27" fill="#F1F6FF">Cognitiva</text>
+  <text x="79" y="57" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="12" letter-spacing="5" fill="#85BFFF">REMOTE</text>
+</svg>
