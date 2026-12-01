@@ -160,3 +160,13 @@ O código `src/platform/windows.rs::get_uninstall()` passou a exigir, no perfil 
 Esse é um bloqueio conservador específico do comando de desinstalação: **não** comprova propriedade de arquivos ou segurança completa do caminho, e outros fluxos administrativos e MSI ainda precisam de auditoria. `scripts/verify_cognitiva_msi_safety.py` verifica se a proteção permanece no código-fonte. O instalador Cognitiva continua bloqueado até a conclusão das demais dependências de serviço, configuração, registro e limpeza.
 
 - 2026-12-01: implementada checagem de instalação própria antes de gerar comandos destrutivos de desinstalação no perfil Cognitiva; sem compilação ou homologação nesta etapa.
+
+## Proteção do controle nativo de serviços Windows
+
+O runner Windows trata comandos `--service-control` antes de carregar `librustdesk.dll`. No perfil de compilação `COGNITIVA_REMOTE_BUILD=1`, o CMake define `COGNITIVA_REMOTE_DISTRIBUTION=1` para o executável, habilitando uma restrição em `flutter/windows/runner/service_control.h`. Com essa restrição, comandos para criar, iniciar ou remover serviços são aceitos somente com o nome `CognitivaRemote`; comandos de criação também exigem que o executável informado termine em `CognitivaRemote.exe`. Tentativas de atuar sobre `RustDesk` ou outros serviços retornam `ERROR_ACCESS_DENIED` antes de chegar ao Service Control Manager.
+
+A checagem utiliza **o perfil compilado**, e não a renomeação do arquivo executável, evitando ativação acidental por nome. As versões RustDesk ou clientes personalizados compilados sem a feature continuam com o comportamento anterior. O preflight de MSI verifica as definições do runner e a presença da restrição.
+
+**Limitações:** não é um mecanismo de autenticação nem uma barreira contra usuários administradores do Windows; não comprova isolamento de todos os serviços e processos auxiliares. O instalador Cognitiva permanece bloqueado até revisão completa do MSI, identidade do núcleo, caminhos e homologação de coexistência.
+
+- 2026-12-01: adicionada proteção nativa de escopo para criação e remoção de serviço no runner Cognitiva; compilação e testes Windows não executados.
