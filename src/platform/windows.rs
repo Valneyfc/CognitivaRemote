@@ -3546,6 +3546,11 @@ pub fn try_lock_tray_single_instance() -> bool {
 /// Returns `true` on failure or cancellation so the caller keeps running.
 /// Successful removal exits this process instead of returning.
 pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {
+    #[cfg(feature = "cognitiva-remote")]
+    if let Err(err) = verify_cognitiva_own_installation() {
+        log::error!("Refusing Cognitiva service removal: {err}");
+        return true;
+    }
     log::info!("Uninstalling service...");
     if is_self_service_running() {
         // UI/tray/CLI callers are synchronous. Refresh the file before killing its source.
@@ -3637,6 +3642,12 @@ pub fn install_service() -> bool {
         return true;
     };
     log::info!("Installing service...");
+    // Do not create a service from an unrelated/default executable path.
+    #[cfg(feature = "cognitiva-remote")]
+    if let Err(err) = verify_cognitiva_own_installation() {
+        log::error!("Refusing Cognitiva service installation: {err}");
+        return true;
+    }
     let (_, path, _, exe) = get_install_info();
     let previous_stop_service = Config::get_option("stop-service");
     Config::set_option("stop-service".into(), "".into());
