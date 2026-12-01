@@ -126,9 +126,27 @@ def blockers(root: Path) -> list[str]:
         and 'files: update_files' in update_body
         and 'ownership_manifest::verify_installed_payload(' in update_body
         and update_body.find('{copy_exe}') < update_body.find('{copy_update_manifest}')
-        < update_body.find('{reg_cmd}')
+        < update_body.find('{early_registry_update}')
+        and 'deferred_registry_update' in update_body
+        and update_body.find('ownership_manifest::verify_installed_payload(')
+        < update_body.find('run_cmds(checked_registry_commands, debug, "update_registry")?;')
     ):
         problems.append("Cognitiva EXE updater does not safely refresh its payload manifest")
+
+    # XCOPY /C silently ignores errors. For the Cognitiva distribution
+    # copying a payload, broker or renamed EXE must exit with a nonzero code;
+    # Windows version registry entries are deferred until SHA-256 validation.
+    if not (
+        'main_exe = main_exe.replace(" /C /I ", " /I ");' in windows
+        and 'main_exe.push_str("\\r\\nif errorlevel 1 exit /b 21");' in windows
+        and 'broker_copy_check = " || exit /b 22";' in windows
+        and '" || exit /b 23"' in windows
+        and 'let (early_registry_update, deferred_registry_update)' in update_body
+        and 'if !deferred_registry_update.is_empty()' in update_body
+        and 'format!("{line} || exit /b 25")' in update_body
+        and 'run_cmds(checked_registry_commands, debug, "update_registry")?;' in update_body
+    ):
+        problems.append("Cognitiva EXE copy/update does not fail closed or defers version incorrectly")
 
     # XCOPY does not record payload ownership. The Cognitiva uninstall can
     # inventory residues, but must not delete unproven files or follow links.
