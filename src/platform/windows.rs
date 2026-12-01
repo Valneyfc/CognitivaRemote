@@ -544,6 +544,21 @@ fn fix_cursor_mask(
     return true;
 }
 
+// The identity used by the native service dispatcher and service-control
+// handlers must match the service installed by the Cognitiva MSI. Keep
+// customer-specific client names available on non-Cognitiva builds.
+#[cfg(feature = "cognitiva-remote")]
+const COGNITIVA_SERVICE_NAME: &str = "CognitivaRemote";
+
+fn windows_service_name() -> String {
+    let app_name = crate::get_app_name();
+    #[cfg(feature = "cognitiva-remote")]
+    if app_name == COGNITIVA_SERVICE_NAME {
+        return COGNITIVA_SERVICE_NAME.to_owned();
+    }
+    app_name
+}
+
 define_windows_service!(ffi_service_main, service_main);
 
 fn service_main(arguments: Vec<OsString>) {
@@ -554,7 +569,7 @@ fn service_main(arguments: Vec<OsString>) {
 
 pub fn start_os_service() {
     if let Err(e) =
-        windows_service::service_dispatcher::start(crate::get_app_name(), ffi_service_main)
+        windows_service::service_dispatcher::start(windows_service_name(), ffi_service_main)
     {
         log::error!("start_service failed: {}", e);
     }
@@ -674,7 +689,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
     };
 
     // Register system service event handler
-    let status_handle = service_control_handler::register(crate::get_app_name(), event_handler)?;
+    let status_handle = service_control_handler::register(windows_service_name(), event_handler)?;
 
     let next_status = ServiceStatus {
         // Should match the one from system service registry
@@ -1362,8 +1377,18 @@ fn get_subkey(name: &str, wow: bool) -> String {
     }
 }
 
+#[cfg(feature = "cognitiva-remote")]
+const COGNITIVA_REGISTRY_ROOT: &str = "Software\\CognitivaRemote\\InstallState\\CognitivaRemote";
+
 fn get_valid_subkey() -> String {
     let app_name = crate::get_app_name();
+    #[cfg(feature = "cognitiva-remote")]
+    let subkey = if app_name == "CognitivaRemote" {
+        format!("{HKLM_PREFIX}{COGNITIVA_REGISTRY_ROOT}")
+    } else {
+        format!("{HKLM_PREFIX}Software\\{app_name}\\InstallState\\{app_name}")
+    };
+    #[cfg(not(feature = "cognitiva-remote"))]
     let subkey = format!("{HKLM_PREFIX}Software\\{app_name}\\InstallState\\{app_name}");
     if !get_reg_of(&subkey, "InstallLocation").is_empty() {
         return subkey;
@@ -4118,7 +4143,7 @@ pub fn handle_service_control() -> Option<std::process::ExitCode> {
 }
 
 fn service_control_command(operation: &str, exe: &str, installed_now: bool) -> ResultType<String> {
-    let app_name = crate::get_app_name();
+    let app_name = windows_service_name();
     let is_create = matches!(operation, "create-service" | "create-service-with-rollback");
     let legacy = match operation {
         "create-service" | "create-service-with-rollback" => get_create_service(exe),
@@ -4400,7 +4425,7 @@ fn get_uninstall_amyuni_idd() -> String {
 
 #[inline]
 pub fn is_self_service_running() -> bool {
-    is_service_running(&crate::get_app_name())
+    is_service_running(&windows_service_name())
 }
 
 pub fn is_service_running(service_name: &str) -> bool {
@@ -4412,7 +4437,7 @@ pub fn is_service_running(service_name: &str) -> bool {
 
 pub fn is_installed_daemon() -> bool {
     const SERVICE_QUERY_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-    let service_name = crate::get_app_name();
+    let service_name = windows_service_name();
     let service = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .and_then(|manager| manager.open_service(&service_name, ServiceAccess::QUERY_STATUS));
     match service {
