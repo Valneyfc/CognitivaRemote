@@ -229,3 +229,13 @@ Essas escolhas se aplicam apenas quando a feature `cognitiva-remote` está ativa
 O preflight do MSI foi estendido para conferir essas declarações. O instalador continua bloqueado devido às pendências de identidade completa de serviços, registro, fluxos administrativos e homologação Windows. A verificação realizada nesta etapa foi de persistência de código no GitHub, sem compilação.
 
 - 2026-12-01: separados os caminhos do auxiliar portátil e do staging público no perfil Windows Cognitiva, preservando o RustDesk upstream.
+
+## Preflight MSI: validação das condições e repetição segura
+
+A revisão encontrou uma falha na expressão regular usada para localizar os componentes de remoção legada do registro em `scripts/verify_cognitiva_msi_safety.py`: a expressão continha barras invertidas duplicadas para os delimitadores de palavra. O preflight agora localiza os componentes por `Id` e exige a condição explícita que exclui o produto `CognitivaRemote`. Para ações de limpeza e drivers compartilhados, também verifica o operador de desigualdade e o nome técnico, em vez de apenas procurar `$(var.Product)`.
+
+Outro caso identificado foi a **segunda execução** do pré-processamento MSI. Os componentes de arquivos gerados automaticamente não possuem `Component Id` e são reconstruídos pela função `gen_auto_component()`. O código que reescreve GUIDs agora deixa intacta a região gerada entre os marcadores `AutoComonentStart` e `AutoComponentEnd`, tratando os componentes declarados manualmente antes e depois dessa região. Isso evita que uma segunda execução falhe ao tentar usar IDs inexistentes. O preflight exige a presença dessa separação.
+
+Ainda não foi realizado build MSI nem homologação Windows; o preflight permanece bloqueante diante das demais pendências conhecidas. A inspeção do código-fonte não equivale a validar todos os caminhos de configuração em execução.
+
+- 2026-12-01: corrigidas a leitura das condições de remoção legada, a validação explícita das exclusões Cognitiva e a repetição do pré-processamento com componentes gerados.
