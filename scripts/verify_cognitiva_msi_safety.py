@@ -67,6 +67,12 @@ def blockers(root: Path) -> list[str]:
         problems.append("Windows registry/configuration isolation has not been audited")
     if 'get_subkey(IS1' in windows:
         problems.append("Legacy RustDesk install registry fallback remains active")
+    if not (
+        'Cognitiva Remote uninstall blocked: no own installation record' in windows
+        and 'Cognitiva Remote uninstall blocked: unexpected installation directory' in windows
+        and 'CognitivaRemote.exe").is_file()' in windows
+    ):
+        problems.append("Cognitiva uninstall has no own-installation guard")
     if 'rustdesk.exe' in build and "COGNITIVA_EXECUTABLE" not in build:
         problems.append("Build/packaging scripts still assume rustdesk.exe")
     return problems
