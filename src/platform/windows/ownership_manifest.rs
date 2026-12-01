@@ -130,6 +130,81 @@ pub(super) fn build_source_manifest(source_dir: &Path, source_exe: &Path) -> Res
     Ok(serde_json::to_vec_pretty(&manifest)?)
 }
 
+/// Read-only preflight for an EXE update. Refuse files whose existing
+/// destination is a directory, a reparse point, or contains an unexpected
+/// parent file. Never remove, create, or modify files here.
+pub(super) fn preflight_update_destination(root: &Path, manifest_bytes: &[u8]) -> ResultType<()> {
+    if !root.is_absolute() {
+        bail!("Cognitiva update target must be an absolute path");
+    }
+    // Existing installations must already be real directories. The owning
+    // install record is separately validated by the Windows entrypoint.
+    check_regular_ancestors(root, root)?;
+    let manifest: serde_json::Value = serde_json::from_slice(manifest_bytes)?;
+    if manifest["schema_version"].as_u64() != Some(1)
+        || manifest["product"].as_str() != Some("CognitivaRemote")
+        || manifest["kind"].as_str() != Some("source-payload-snapshot")
+    {
+        bail!("Cognitiva update source manifest has an unexpected identity");
+    }
+    let files = manifest["files"]
+        .as_array()
+        .ok_or_else(|| anyhow!("Cognitiva update manifest has no file list"))?;
+    if files.len() > MAX_FILES || manifest["file_count"].as_u64() != Some(files.len() as u64) {
+        bail!("Cognitiva update manifest has an invalid file count");
+    }
+
+    let mut names = HashSet::new();
+    for file in files {
+        let relative = file["path"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Cognitiva update manifest contains an invalid path"))?;
+        let relative_path = Path::new(relative);
+        if relative.is_empty() || relative.contains('\\') || relative.contains(':')
+            || relative.contains('\0') || relative.eq_ignore_ascii_case(MANIFEST_FILE)
+            || relative_path.is_absolute()
+            || relative_path.components().any(|c| !matches!(c, Component::Normal(_)))
+            || !names.insert(relative.to_lowercase())
+        {
+            bail!("Cognitiva update manifest path is unsafe or duplicated");
+        }
+        let target = root.join(relative_path);
+        // Check the target and every parent including root and its ancestors.
+        // Missing subdirectories may be created by XCOPY later; a missing
+        // parent cannot conceal a pre-existing redirected descendant.
+        let mut current = Some(target.as_path());
+        let mut leaf = true;
+        while let Some(path) = current {
+            match fs::symlink_metadata(path) {
+                Ok(meta) => {
+                    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                        bail!("Cognitiva update target includes a redirected entry: {}", path.display());
+                    }
+                    if leaf {
+                        if !meta.is_file() {
+                            bail!("Cognitiva update target conflicts with a non-file: {}", path.display());
+                        }
+                    } else if !meta.is_dir() {
+                        bail!("Cognitiva update target has a non-directory parent: {}", path.display());
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+            current = path.parent();
+            leaf = false;
+        }
+    }
+    let stored_manifest = root.join(MANIFEST_FILE);
+    let manifest_meta = fs::symlink_metadata(&stored_manifest)?;
+    if !manifest_meta.is_file()
+        || manifest_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    {
+        bail!("Cognitiva update existing manifest is not a regular file");
+    }
+    Ok(())
+}
+
 #[derive(Debug, Default)]
 pub(super) struct ManifestVerification {
     pub files_verified: usize,
