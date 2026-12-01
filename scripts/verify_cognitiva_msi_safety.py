@@ -66,6 +66,27 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Generated MSI payload components do not have stable GUIDs")
 
+    # Standalone administrative entrypoints must validate the Cognitiva
+    # installation record, not merely use a default installation directory.
+    ownership_checks = (
+        ("run_before_uninstall", "pub fn run_before_uninstall() -> ResultType<()> {"),
+        ("update_me", "pub fn update_me(debug: bool) -> ResultType<()> {"),
+        ("get_uninstall", "fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String> {"),
+        ("uninstall_service", "pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {"),
+        ("install_service", "pub fn install_service() -> bool {"),
+    )
+    for label, signature in ownership_checks:
+        position = windows.find(signature)
+        prefix = windows[position:position + 600] if position >= 0 else ""
+        if position < 0 or "verify_cognitiva_own_installation()" not in prefix:
+            problems.append(f"Cognitiva administrative ownership check missing: {label}")
+    if not (
+        'fn verify_cognitiva_own_installation() -> ResultType<()>' in windows
+        and 'get_reg_of(&key, "InstallLocation")' in windows
+        and 'install_dir.join("CognitivaRemote.exe").is_file()' in windows
+    ):
+        problems.append("Cognitiva installation ownership verifier missing")
+
     # Do not override Windows SAS security policy in the Cognitiva runtime.
     # The branded path may only invoke SendSAS under an already-permissive
     # services policy, and must return before the legacy registry write path.
