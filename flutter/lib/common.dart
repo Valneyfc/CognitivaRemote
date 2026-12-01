@@ -3866,37 +3866,19 @@ class _CognitivaLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? Colors.white : const Color(0xFF12345B);
+    final asset = isDark
+        ? 'assets/cognitiva_remote_logo_dark.svg'
+        : 'assets/cognitiva_remote_logo_light.svg';
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.desktop_windows_outlined,
-                  size: 30, color: Color(0xFF328CE5)),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text('Cognitiva',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: textColor,
-                        fontSize: 21,
-                        fontWeight: FontWeight.w700)),
-              ),
-            ],
-          ),
-          Text('REMOTE',
-              style: TextStyle(
-                  color: isDark
-                      ? const Color(0xFF85BFFF)
-                      : const Color(0xFF276FBE),
-                  fontSize: 11,
-                  letterSpacing: 3.2,
-                  fontWeight: FontWeight.w600)),
-        ],
+      child: SizedBox(
+        width: 180,
+        height: 60,
+        child: Semantics(
+          label: 'Cognitiva Remote',
+          child: SvgPicture.asset(asset, fit: BoxFit.contain),
+        ),
       ),
     );
   }
