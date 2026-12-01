@@ -37,6 +37,25 @@ def blockers(root: Path) -> list[str]:
     service_control = source("flutter/windows/runner/service_control.h")
 
     problems = []
+    # Shared Windows components can belong to an existing RustDesk install.
+    # Their installation/removal must remain disabled for the Cognitiva MSI
+    # until ownership and coexistence have been tested.
+    shared_actions = (
+        "InstallPrinter",
+        "InstallPrinter.SetParam",
+        "UninstallPrinter",
+        "UninstallPrinter.SetParam",
+        "RemoveAmyuniIdd",
+        "RemoveAmyuniIdd.SetParam",
+        "AddRegSoftwareSASGeneration",
+    )
+    for action in shared_actions:
+        match = re.search(
+            rf'<Custom Action="{re.escape(action)}"[^>]*Condition="([^"]+)"',
+            msi,
+        )
+        if not match or '$(var.Product)' not in match.group(1):
+            problems.append(f"Shared MSI action {action} is not scoped away from Cognitiva")
     if not (
         'Name="$(var.ProductDisplayName)"' in package_wxs
         and 'define ProductDisplayName=' in preprocess
