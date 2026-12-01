@@ -119,3 +119,20 @@ python3 scripts/verify_cognitiva_msi_safety.py
 A inspeção confirmou que o núcleo ainda usa `crate::get_app_name()` para o dispatcher e registro do serviço, enquanto o MSI recebe um nome comercial configurado separadamente. Também existem referências legadas de registro (`IS1`) e scripts que pressupõem `rustdesk.exe`. Renomear só o executável ou a janela seria insuficiente e poderia afetar instalações existentes. O verificador é uma barreira estática conservadora; passar no verificador **não** comprova compatibilidade operacional ou permissão de distribuição.
 
 - 2026-12-01: adicionado pré-flight obrigatório de identidade para a marca Cognitiva no processo de geração MSI, antes de qualquer mutação dos arquivos do instalador.
+
+## Perfil de identidade Windows opcional (núcleo e runner)
+
+Foi criada a feature Cargo `cognitiva-remote`, restrita ao Windows. Com a variável de ambiente `COGNITIVA_REMOTE_BUILD=1`, `build.py` inclui a feature Cargo e o CMake define o executável do runner como `CognitivaRemote.exe`. O núcleo define `APP_NAME=CognitivaRemote` antes da inicialização das configurações, preservando a possibilidade de o cliente personalizado assinado substituir o nome posteriormente. O nome exibido na janela permanece **Cognitiva Remote**.
+
+No Windows, a resolução da instalação Cognitiva não consulta os atalhos legados de registro `IS1` do RustDesk. A identificação como cliente padrão (`is_custom_client` / `is_rustdesk`) foi adaptada para evitar tratar o fork como cliente personalizado.
+
+O fluxo de compilação específico está limitado a um diretório de build, **sem empacotador de instalação**:
+
+```powershell
+$env:COGNITIVA_REMOTE_BUILD = "1"
+python build.py --portable --flutter --skip-portable-pack
+```
+
+A presença dessa feature não significa que todos os utilitários e serviços auxiliares estejam isolados. A verificação do MSI permanece bloqueada por projeto, inclusive porque os scripts de distribuição, o broker e a cadeia de atualização ainda exigem auditoria. Não executar a instalação em produção nem distribuir esse build sem testes e revisão de segurança.
+
+- 2026-12-01: implementado o perfil Windows `cognitiva-remote` opt-in, título nativo legível, executável de build próprio, proteção contra o empacotamento instalável e desativação de fallback de registro RustDesk neste perfil. **Nenhum build foi executado.**
