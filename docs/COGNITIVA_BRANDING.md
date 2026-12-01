@@ -91,3 +91,11 @@ Um retorno diferente de zero significa **distribuição bloqueada**. O relatóri
 - O preprocessor `res/msi/preprocess.py` deixou de substituir nomes dos autores, nome original do software ou URL de origem dentro de `Package/License.rtf`. A identidade comercial deve ser tratada separadamente da titularidade de direitos autorais.
 - O MSI definitivo Cognitiva **não foi criado nem liberado**; permanecem pendentes a análise de GUIDs, assinaturas e interações com o RustDesk original.
 - 2026-12-01: acrescentado bloqueio estático de coexistência e preservação explícita da licença original no gerador MSI.
+
+## Estabilidade dos identificadores MSI
+
+O gerador `res/msi/preprocess.py` passou a usar UUID v5 determinístico para os GUIDs dos componentes quando `--app-name` é diferente de `RustDesk`. O identificador combina nome comercial, caminho do componente WiX e GUID original. Antes disso, UUID v4 aleatório era gerado em cada execução, produzindo novas identidades a cada rebuild, o que pode prejudicar reparos e upgrades MSI.
+
+Essa alteração **não** altera o `UpgradeCode` existente, nem resolve a coexistência por conta própria. A instalação definitiva requer configuração integrada de nome do executável, serviço, registro, diretório de dados e protocolos URI, com revisão de atualizações e desinstalação. Não produzir pacote instalável para clientes enquanto o bloqueio de auditoria permanecer.
+
+- 2026-12-01: corrigida a geração de GUIDs dos componentes MSI personalizados para evitar valores aleatórios entre compilações e manter separação por produto.
