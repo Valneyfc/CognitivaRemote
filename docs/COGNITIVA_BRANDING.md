@@ -321,3 +321,15 @@ Foi implementada a função `inventory_cognitiva_residual_files()` em `src/platf
 O preflight foi atualizado para exigir essa auditoria não destrutiva. A próxima implementação deverá registrar a posse dos arquivos no momento da instalação e associá-la a uma rotina de exclusão segura; a limpeza integral do produto ainda não está concluída. O inventário também não elimina condições de corrida posteriores ao percurso, razão pela qual a exclusão recursiva continua desabilitada.
 
 - 2026-12-01: implementado inventário conservador dos arquivos residuais do EXE, com limite de entradas e rejeição de redirecionamentos; compilação e homologação continuam pendentes.
+
+## Manifesto de origem dos arquivos do instalador EXE
+
+Foi adicionado `src/platform/windows/ownership_manifest.rs` com a rotina `build_source_manifest()`, compilada somente para o perfil `cognitiva-remote`. A função percorre o diretório da distribuição antes da instalação, sem seguir redirecionamentos, e gera um documento JSON com `schema_version=1`, produto `CognitivaRemote`, tipo `source-payload-snapshot`, quantidade de arquivos, total de bytes e, para cada arquivo, caminho relativo, tamanho e SHA-256. O algoritmo impõe limite de 100.000 arquivos e 20 GiB de conteúdo, recusa entradas não regulares e não aceita que o pacote forneça seu próprio manifesto.
+
+A função `install_me()`, em `src/platform/windows.rs`, utiliza o mecanismo já existente de `ProtectedInstallFile` e `InstallCommands` para preparar o manifesto antes da elevação e copiar o arquivo `.cognitivaremote-install-manifest.json` para o diretório de instalação depois de `XCOPY` e antes da criação da entrada administrativa da aplicação. Se a cópia do manifesto falhar, o script interrompe a sequência. Outras identidades não passam a gerar ou instalar esse manifesto.
+
+**O que este manifesto comprova:** apenas quais arquivos foram lidos no diretório de origem no momento da preparação do EXE. Ele **não é comprovante de propriedade** dos arquivos já presentes no destino, nem atesta que todos os arquivos foram copiados ou que os hashes permaneceram iguais. Arquivos preexistentes, mudanças entre a geração e a cópia, atualizações subsequentes e manipulação local continuam sendo possibilidades. O fluxo `update_me()` ainda não atualiza o manifesto. Portanto, a exclusão automática e recursiva permanece desabilitada e a inspeção de resíduos não utiliza o manifesto como permissão para apagar arquivos.
+
+**Próxima pendência de codificação:** verificação dos arquivos efetivamente instalados, persistência de um registro de versão/atualização e rotina segura de limpeza por arquivo baseada em propriedade comprovada, preferencialmente com handles e validações resistentes a corridas de substituição. Nenhum instalador foi compilado, executado, homologado ou liberado nesta etapa.
+
+- 2026-12-01: integrado um manifesto JSON SHA-256 da origem do pacote ao handoff protegido do EXE Cognitiva, ainda sem limpeza automática.
