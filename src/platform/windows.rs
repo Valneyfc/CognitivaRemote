@@ -1806,7 +1806,8 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{start_menu}\\\"
     // the remote-printer installation shared with the upstream distribution.
     let install_printer = options.contains("printer")
         && is_win_10_or_greater()
-        && !cfg!(feature = "cognitiva-remote");
+        && !(cfg!(feature = "cognitiva-remote")
+            && crate::get_app_name() == "CognitivaRemote");
     if install_printer {
         reg_value_printer = "1".to_owned();
     }
