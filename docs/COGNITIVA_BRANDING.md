@@ -216,3 +216,16 @@ Os componentes `Product.Registry.RemoveLegacyUninstall64` e `Product.Registry.Re
 O preflight `scripts/verify_cognitiva_msi_safety.py` verifica a presença dessas condições e da geração estável de GUIDs. A alteração não confirma que todos os registros e arquivos residuais já estão isolados. O MSI permanece bloqueado para publicação e faltam a compilação Windows, a análise de atualização/desinstalação e a homologação de coexistência.
 
 - 2026-12-01: GUIDs estáveis para componentes gerados dinamicamente e bloqueio de migração legada de registros de desinstalação para Cognitiva; sem compilação nem homologação.
+
+## Diretórios auxiliares Windows por distribuição
+
+A inspeção de `src/platform/windows.rs` encontrou dois caminhos ainda fixos do upstream no perfil de compilação Cognitiva:
+
+- `portable_service_logon_helper_paths()`: o caminho de apoio ao serviço portátil usava `%LOCALAPPDATA%/rustdesk-sciter/rustdesk.exe`. O perfil `cognitiva-remote` agora utiliza `%LOCALAPPDATA%/cognitivaremote-sciter/CognitivaRemote.exe`.
+- `get_custom_client_staging_dir()`: o diretório de preparação da atualização de cliente personalizado usava `RustDesk/RustDeskCustomClientStaging` sob a área pública. O perfil Cognitiva com a identidade padrão utiliza `CognitivaRemote/CognitivaRemoteCustomClientStaging`.
+
+Essas escolhas se aplicam apenas quando a feature `cognitiva-remote` está ativa e o nome do runtime é `CognitivaRemote`. Builds RustDesk e clientes personalizados com nomes distintos permanecem com os caminhos originais. A separação ajuda a evitar escrita ou limpeza de arquivos auxiliares da instalação upstream, mas não representa isolamento comprovado de **todos** os caminhos de dados nem autoriza o instalador.
+
+O preflight do MSI foi estendido para conferir essas declarações. O instalador continua bloqueado devido às pendências de identidade completa de serviços, registro, fluxos administrativos e homologação Windows. A verificação realizada nesta etapa foi de persistência de código no GitHub, sem compilação.
+
+- 2026-12-01: separados os caminhos do auxiliar portátil e do staging público no perfil Windows Cognitiva, preservando o RustDesk upstream.
