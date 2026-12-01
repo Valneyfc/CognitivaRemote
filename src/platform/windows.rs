@@ -4055,10 +4055,20 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
     // install registry key before making any changes. Retrying the update is
     // permitted; the marker is removed only after the verified version write.
     #[cfg(feature = "cognitiva-remote")]
-    if app_name == "CognitivaRemote" && get_reg_of(&subkey, "UpdatePending") == "1" {
-        log::warn!(
-            "Cognitiva Remote detected an incomplete previous update; retrying with a new verified payload"
-        );
+    if app_name == "CognitivaRemote" {
+        match get_reg_of(&subkey, "UpdatePending").as_str() {
+            "" => {}
+            "1" => {
+                log::warn!(
+                    "Cognitiva Remote detected an incomplete previous update; retrying with a new verified payload"
+                );
+            }
+            _ => {
+                bail!(
+                    "Cognitiva Remote update blocked: unexpected persisted update state"
+                );
+            }
+        }
     }
     let begin_update_marker =
         if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
