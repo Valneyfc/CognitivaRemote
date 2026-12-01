@@ -271,3 +271,13 @@ Também foram corrigidos os caminhos do instalador EXE em `src/platform/windows.
 A verificação estática `scripts/verify_cognitiva_msi_safety.py` foi estendida para exigir a presença dessas proteções. Essas mudanças **não implementam drivers Cognitiva próprios**, nem substituem auditoria dos demais pontos de entrada; uma ação operacional que dependa desses drivers pode permanecer indisponível até que seja implementado isolamento apropriado. A rotina `send_sas()`, que pode alterar temporariamente a política global durante uma solicitação operacional, permanece para análise específica. O bloqueio de publicação/instalação definitiva continua ativo.
 
 - 2026-12-01: bloqueados quatro comandos administrativos de drivers compartilhados e removidas do perfil Cognitiva as ações persistentes de SAS e os comandos de drivers nos fluxos EXE de instalação, atualização e desinstalação; sem compilação ou homologação.
+
+## Windows: SAS sem alteração de política e proteção de certificados
+
+A rotina operacional `send_sas()` em `src/platform/windows.rs` tinha permissão para alterar temporariamente a política global `SoftwareSASGeneration`, inclusive quando seu valor era ausente ou não permitia o envio por serviços. O perfil `cognitiva-remote` com identidade `CognitivaRemote` agora apenas **consulta** a política atual com `KEY_READ` e chama `SendSAS(FALSE)` somente se o valor já permitir serviços (1 ou 3). Nos demais casos, registra o impedimento e retorna sem alterar o Registro do Windows. O fluxo upstream mantém o comportamento anterior.
+
+Também foi protegido `uninstall_cert()`, que invoca uma API nativa responsável por excluir certificados de teste identificados como RustDesk. Quando a execução pertence à distribuição Cognitiva, a função registra um aviso e não aciona a remoção. Isso também cobre o comando administrativo `--uninstall-cert` e o comando de limpeza emitido durante a desinstalação EXE.
+
+A verificação preventiva `scripts/verify_cognitiva_msi_safety.py` passou a exigir as duas restrições. **Limitação:** a disponibilidade efetiva de SAS continua dependente da política configurada pelo administrador do Windows e dos controles de segurança do sistema; não é realizado qualquer contorno. Certificados exclusivos Cognitiva ainda requerem implementação de ciclo de vida próprio. MSI/EXE definitivos permanecem bloqueados e não foram compilados ou homologados.
+
+- 2026-12-01: isolado o envio de SAS por política preexistente e bloqueada a exclusão dos certificados de teste RustDesk no perfil Cognitiva.
