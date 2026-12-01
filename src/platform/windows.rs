@@ -2000,6 +2000,19 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
         debug,
         "install",
     )?;
+    // The source snapshot is not enough: check the files actually present in
+    // the target directory before reporting installation completion.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        let result = ownership_manifest::verify_installed_payload(
+            std::path::Path::new(&path),
+        )?;
+        log::info!(
+            "Cognitiva Remote installed payload matched manifest: {} files, {} bytes",
+            result.files_verified,
+            result.bytes_verified
+        );
+    }
     run_after_run_cmds(silent);
     Ok(())
 }
