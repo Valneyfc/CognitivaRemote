@@ -2027,11 +2027,39 @@ fn verify_cognitiva_own_installation() -> ResultType<()> {
         bail!("Cognitiva Remote uninstall blocked: no own installation record");
     }
     let install_dir = std::path::Path::new(installed_location.trim_end_matches('\\'));
-    if install_dir.file_name() != Some(std::ffi::OsStr::new("CognitivaRemote")) {
+    if !install_dir.is_absolute()
+        || install_dir.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        })
+        || install_dir.file_name() != Some(std::ffi::OsStr::new("CognitivaRemote"))
+    {
         bail!("Cognitiva Remote uninstall blocked: unexpected installation directory");
     }
-    if !install_dir.join("CognitivaRemote.exe").is_file() {
+    // Reject junctions and other reparse points at every ancestor of the
+    // recorded directory. A filename check alone does not prevent an
+    // administrator-triggered recursive deletion from following redirection.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        for ancestor in install_dir.ancestors() {
+            let metadata = std::fs::symlink_metadata(ancestor)?;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                bail!("Cognitiva Remote uninstall blocked: redirected installation directory");
+            }
+        }
+    }
+    let installed_exe = install_dir.join("CognitivaRemote.exe");
+    let metadata = std::fs::symlink_metadata(&installed_exe)?;
+    if !metadata.is_file() {
         bail!("Cognitiva Remote uninstall blocked: expected executable not found");
+    }
+    #[cfg(windows)]
+    if std::os::windows::fs::MetadataExt::file_attributes(&metadata) & 0x0400 != 0 {
+        bail!("Cognitiva Remote uninstall blocked: redirected executable");
     }
     Ok(())
 }
