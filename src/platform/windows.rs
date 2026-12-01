@@ -3868,6 +3868,12 @@ pub fn update_me(debug: bool) -> ResultType<()> {
         bail!("{} is not installed.", &app_name);
     }
     let is_msi = is_msi_installed().ok();
+    // MSI upgrades use Windows Installer component tracking, not EXE XCOPY.
+    // Keep the Cognitiva EXE update out of that ownership domain.
+    #[cfg(feature = "cognitiva-remote")]
+    if app_name == "CognitivaRemote" && is_msi != Some(false) {
+        bail!("Cognitiva Remote EXE update requires a confirmed non-MSI installation");
+    }
     let reg_msi_key = get_reg_msi_key(&subkey, is_msi)?;
 
     let app_exe_name = &format!("{}.exe", &app_name);
@@ -3996,6 +4002,33 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
             ("".to_owned(), "".to_owned())
         };
 
+    // Prepare the new source snapshot while the updater still has its verified
+    // source files. The protected handoff keeps the manifest available when
+    // the elevated installer replaces running files.
+    #[cfg(feature = "cognitiva-remote")]
+    let update_manifest_file = if app_name == "CognitivaRemote" {
+        let source_dir = std::path::Path::new(&src_exe)
+            .parent()
+            .ok_or_else(|| anyhow!("Cognitiva updater source has no parent directory"))?;
+        let bytes = ownership_manifest::build_source_manifest(source_dir)?;
+        let staging_path = installer_handoff::directory::path()?.with_extension("json");
+        Some(installer_files::ProtectedInstallFile::new(&staging_path, &bytes)?)
+    } else {
+        None
+    };
+    #[cfg(feature = "cognitiva-remote")]
+    let copy_update_manifest = if let Some(file) = update_manifest_file.as_ref() {
+        let from = installer_shell::path_for_cmd_environment(file.path())?;
+        format!(
+            "copy /Y \"{from}\" \"{path}\\{}\" > nul || exit /b 1",
+            ownership_manifest::MANIFEST_FILE
+        )
+    } else {
+        String::new()
+    };
+    #[cfg(not(feature = "cognitiva-remote"))]
+    let copy_update_manifest = String::new();
+
     // We do not try to remove all files in the old version.
     // Because I don't know whether additional files will be installed here after installation, such as drivers.
     // Just copy files to the installation directory works fine.
@@ -4013,9 +4046,10 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
 chcp 65001
 sc stop {app_name}
 taskkill /F /IM {app_name}.exe{filter}
-{reg_cmd}
 {copy_exe}
 {rename_exe}
+{copy_update_manifest}
+{reg_cmd}
 {remove_meta_toml}
 {restore_service_cmd}
 {uninstall_printer_cmd}
@@ -4025,6 +4059,7 @@ taskkill /F /IM {app_name}.exe{filter}
         app_name = app_name,
         copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
         rename_exe = rename_exe_cmd(&src_exe, &path)?,
+        copy_update_manifest = copy_update_manifest,
         remove_meta_toml = remove_meta_toml_cmd(is_msi.unwrap_or(true), &path),
         sleep = if debug { "timeout 300" } else { "" },
     );
@@ -4086,7 +4121,30 @@ taskkill /F /IM {app_name}.exe{filter}
         }),
     };
 
-    run_cmds(cmds, debug, "update")?;
+    #[cfg(feature = "cognitiva-remote")]
+    let update_files = update_manifest_file.into_iter().collect::<Vec<_>>();
+    #[cfg(not(feature = "cognitiva-remote"))]
+    let update_files = Vec::new();
+    run_cmds(
+        InstallCommands {
+            script: cmds,
+            files: update_files,
+        },
+        debug,
+        "update",
+    )?;
+
+    #[cfg(feature = "cognitiva-remote")]
+    if app_name == "CognitivaRemote" {
+        let verified = ownership_manifest::verify_installed_payload(
+            std::path::Path::new(&path),
+        )?;
+        log::info!(
+            "Cognitiva Remote updated payload matched manifest: {} files, {} bytes",
+            verified.files_verified,
+            verified.bytes_verified
+        );
+    }
 
     std::thread::sleep(std::time::Duration::from_millis(2000));
     log::info!("Update completed.");
