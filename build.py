@@ -313,6 +313,8 @@ def linux_packaging_branch():
 
 def get_features(args):
     features = ['inline'] if not args.flutter else []
+    if windows and os.environ.get('COGNITIVA_REMOTE_BUILD') == '1':
+        features.append('cognitiva-remote')
     if args.hwcodec:
         features.append('hwcodec')
     if args.vram:
@@ -911,6 +913,16 @@ def main():
             feats = ','.join(get_features(args))
         print(feats)
         return
+
+    # The independent Cognitiva build is an unpacked development bundle only.
+    # Prevent accidental use of the upstream self-extracting installer, whose
+    # services and uninstall routines have not been audited for coexistence.
+    if windows and os.environ.get('COGNITIVA_REMOTE_BUILD') == '1':
+        if not (args.flutter and args.portable and args.skip_portable_pack):
+            parser.error(
+                'COGNITIVA_REMOTE_BUILD=1 requires --flutter --portable '
+                '--skip-portable-pack; native EXE/MSI installation is blocked'
+            )
 
     if os.path.exists(exe_path):
         os.unlink(exe_path)
