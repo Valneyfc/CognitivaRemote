@@ -205,6 +205,61 @@ pub(super) fn preflight_update_destination(root: &Path, manifest_bytes: &[u8]) -
     Ok(())
 }
 
+/// Guard destinations written by copy_exe_cmd()/rename_exe_cmd() but not
+/// necessarily represented in the normalized source-payload manifest:
+/// the temporary executable name and the Windows runtime broker copy.
+pub(super) fn preflight_update_auxiliary_destinations(
+    root: &Path,
+    source_exe: &Path,
+    broker_filename: &str,
+) -> ResultType<()> {
+    if !root.is_absolute() || !source_exe.is_absolute() {
+        bail!("Cognitiva update auxiliary paths must be absolute");
+    }
+    if source_exe.extension() != Some(std::ffi::OsStr::new("exe")) {
+        bail!("Cognitiva update source must be an EXE");
+    }
+    let name = source_exe
+        .file_name()
+        .ok_or_else(|| anyhow!("Cognitiva update executable has no filename"))?;
+    let broker = Path::new(broker_filename);
+    if broker.components().count() != 1
+        || !matches!(broker.components().next(), Some(Component::Normal(_)))
+        || broker.extension() != Some(std::ffi::OsStr::new("exe"))
+        || broker_filename.eq_ignore_ascii_case(MANIFEST_FILE)
+        || name.to_string_lossy().eq_ignore_ascii_case(broker_filename)
+    {
+        bail!("Cognitiva update broker destination has an unsafe or conflicting name");
+    }
+
+    // XCOPY writes the source executable under its original name, even if a
+    // subsequent MOVE renames it. Also guard the explicitly copied broker.
+    for target in [root.join(name), root.join(broker)] {
+        if !target.starts_with(root) {
+            bail!("Cognitiva update auxiliary target escapes installation root");
+        }
+        for component in target.ancestors() {
+            match fs::symlink_metadata(component) {
+                Ok(meta) => {
+                    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                        bail!("Cognitiva update auxiliary target contains a reparse point");
+                    }
+                    if component == target {
+                        if !meta.is_file() {
+                            bail!("Cognitiva update auxiliary target conflicts with a non-file");
+                        }
+                    } else if !meta.is_dir() {
+                        bail!("Cognitiva update auxiliary parent is not a directory");
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Default)]
 pub(super) struct ManifestVerification {
     pub files_verified: usize,
