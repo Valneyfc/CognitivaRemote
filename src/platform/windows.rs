@@ -964,6 +964,35 @@ pub fn send_sas() {
     extern "system" {
         pub fn SendSAS(AsUser: BOOL);
     }
+    // The Cognitiva distribution must not temporarily override the
+    // administrator's machine-wide SAS policy. Only send SAS if the existing
+    // policy already permits services (1 or 3). No registry writes occur here.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        let policy = RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey_with_flags(
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                KEY_READ,
+            )
+            .and_then(|key| key.get_value::<u32, _>("SoftwareSASGeneration"));
+        match policy {
+            Ok(1 | 3) => unsafe {
+                SendSAS(FALSE);
+            },
+            Ok(value) => {
+                log::warn!(
+                    "Cognitiva Remote SAS declined: Windows policy does not permit services ({value})"
+                );
+            }
+            Err(err) => {
+                log::warn!(
+                    "Cognitiva Remote SAS declined: Windows policy could not be read ({err})"
+                );
+            }
+        }
+        return;
+    }
+
     unsafe {
         log::info!("SAS received");
 
@@ -3331,6 +3360,13 @@ pub fn user_accessible_folder() -> ResultType<PathBuf> {
 
 #[inline]
 pub fn uninstall_cert() -> ResultType<()> {
+    // The underlying native routine deletes RustDesk test certificates,
+    // which may be used by a separate upstream installation.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        log::warn!("Cognitiva Remote shared certificate cleanup is disabled");
+        return Ok(());
+    }
     cert::uninstall_cert()
 }
 
