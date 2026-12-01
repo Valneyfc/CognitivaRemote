@@ -93,6 +93,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     }
   }
 
+  // Use the Cognitiva title for the standard upstream client only.
+  // Keep custom client names and match the same title for existing-window
+  // discovery, so relaunch and URI dispatch continue to use one identity.
+  if (app_name == L"RustDesk") {
+    app_name = L"Cognitiva Remote";
+  }
+
   // Uri links dispatch
   HWND hwnd = ::FindWindowW(getWindowClassName(), app_name.c_str());
   if (hwnd != NULL) {
