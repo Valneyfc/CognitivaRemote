@@ -159,10 +159,23 @@ def blockers(root: Path) -> list[str]:
         problems.append("Native Cognitiva service-control guard is missing or not compile-scoped")
     # Service dispatcher and MSI service installer MUST agree on one distinct
     # product-specific service identity. A display-only rename does not count.
-    if "COGNITIVA_SERVICE_NAME" not in windows:
-        problems.append("Rust Windows service identity has not been separated")
-    if "COGNITIVA_SERVICE_NAME" not in msi:
-        problems.append("MSI service identity has not been synchronized")
+    if not (
+        'const COGNITIVA_SERVICE_NAME: &str = "CognitivaRemote"' in windows
+        and 'windows_service::service_dispatcher::start(windows_service_name(),' in windows
+        and 'service_control_handler::register(windows_service_name(),' in windows
+        and 'app_name = windows_service_name()' in windows
+        and 'define COGNITIVA_SERVICE_NAME=' in preprocess
+    ):
+        problems.append("Rust service identity is not consistently defined and used")
+    if not all(
+        needle in msi
+        for needle in (
+            'Value="$(var.COGNITIVA_SERVICE_NAME);',
+            'Property="TryStopDeleteService" Value="$(var.COGNITIVA_SERVICE_NAME)"',
+            'Property="AppName" Value="$(var.COGNITIVA_SERVICE_NAME)"',
+        )
+    ):
+        problems.append("MSI install, removal and service-status identities disagree")
     # Inspect both helper locations: portable service-logon cache and the
     # public update staging directory. Neither may be shared with RustDesk
     # when the Cognitiva compile-time profile is selected.
@@ -173,8 +186,12 @@ def blockers(root: Path) -> list[str]:
         and 'if crate::get_app_name() == "CognitivaRemote"' in windows
     ):
         problems.append("Cognitiva helper and staging directories are not isolated")
-    if "COGNITIVA_REGISTRY_ROOT" not in windows:
-        problems.append("Windows registry/configuration isolation has not been audited")
+    if not (
+        'const COGNITIVA_REGISTRY_ROOT: &str = "Software\\\\CognitivaRemote\\\\InstallState\\\\CognitivaRemote"' in windows
+        and 'format!("{HKLM_PREFIX}{COGNITIVA_REGISTRY_ROOT}")' in windows
+        and 'Key="Software\\\\$(var.Product)\\\\InstallState\\\\$(var.Product)"' in regs_wxs
+    ):
+        problems.append("Cognitiva Windows runtime and MSI install-state registry paths disagree")
     if 'get_subkey(IS1' in windows:
         problems.append("Legacy RustDesk install registry fallback remains active")
     if not (
