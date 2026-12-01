@@ -1356,6 +1356,12 @@ fn get_valid_subkey() -> String {
     if !get_reg_of(&subkey, "InstallLocation").is_empty() {
         return subkey;
     }
+    // A branded Windows build must never treat the upstream RustDesk
+    // installation as its own through the IS1 legacy registry fallback.
+    #[cfg(feature = "cognitiva-remote")]
+    if app_name == "CognitivaRemote" {
+        return get_subkey(&app_name, false);
+    }
     let subkey = get_subkey(IS1, false);
     if !get_reg_of(&subkey, "InstallLocation").is_empty() {
         return subkey;
