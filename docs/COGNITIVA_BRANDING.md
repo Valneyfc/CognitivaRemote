@@ -403,3 +403,13 @@ A inspeção é estritamente de leitura: não cria arquivos, não remove conteú
 **Limite de segurança:** essa análise é preventiva, mas não impede que outro processo substitua um diretório depois da inspeção e antes do `XCOPY` (TOCTOU). Não há rollback transacional nem limpeza automática. O fluxo de recuperação de atualizações incompletas ainda exige pacote de origem válido; os mecanismos de proteção por handles e a homologação Windows permanecem pendentes. Nenhuma compilação ou execução de testes foi realizada.
 
 - 2026-12-01: adicionada validação não destrutiva de conflitos e redirecionamentos no destino antes da atualização EXE Cognitiva.
+
+## Windows EXE: proteção dos destinos auxiliares durante atualização
+
+A revisão do `copy_exe_cmd()` identificou dois destinos de gravação que não eram inspecionados pelo manifesto normalizado: o executável de origem, gravado inicialmente sob seu nome original pelo `XCOPY` e depois renomeado, e o arquivo broker copiado separadamente do Windows para o diretório da aplicação.
+
+Foi incluída `preflight_update_auxiliary_destinations()` em `src/platform/windows/ownership_manifest.rs`. Antes de preparar o script elevado, `update_me()` verifica ambos os destinos, seus ancestrais, possíveis reparse points, conflitos entre arquivo e diretório e nomes auxiliares inválidos ou coincidentes. Esta função não lê conteúdo sensível nem modifica arquivos. A verificação anterior dos arquivos relacionados ao manifesto continua ativa. O preflight estático foi reforçado para exigir a presença e a chamada dessa proteção.
+
+**Limite:** por ser uma inspeção antes do handoff, ainda não elimina uma substituição concorrente dos caminhos após a checagem (TOCTOU). A cópia continua por `XCOPY` e `copy`; uma proteção completa exigirá uma estratégia de escrita vinculada a handles seguros e validação do destino no próprio processo elevado. Não há rollback automático nem liberação do instalador. Compilação, execução e homologação permanecem pendentes.
+
+- 2026-12-01: adicionada verificação não destrutiva dos destinos intermediários de EXE e broker antes da elevação do atualizador Cognitiva.
