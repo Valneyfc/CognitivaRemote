@@ -75,3 +75,19 @@ O ZIP mantém `rustdesk.exe` e `librustdesk.dll` exatamente como compilados. Nã
 ## Registro complementar
 
 - 2026-12-01: criado o empacotador ZIP interno de avaliação com manifesto SHA-256, sem interferir em instalação, serviços ou nomes binários do RustDesk. Build e homologação continuam pendentes.
+
+## Auditoria de coexistência Windows (bloqueio de publicação)
+
+O novo script `scripts/audit_cognitiva_windows_identity.py` inspeciona a identidade do executável, janela, serviço Windows, serviço do MSI, UpgradeCode, registro e preservação da licença. Foi implementado para **falhar por padrão** enquanto existir uma identidade de instalação compartilhada com o RustDesk OSS.
+
+```sh
+python3 scripts/audit_cognitiva_windows_identity.py --output dist/windows-identity-audit.json
+```
+
+Um retorno diferente de zero significa **distribuição bloqueada**. O relatório é estático e não substitui testes de coexistência. Para liberar o instalador, o desenvolvimento deverá separar de forma consistente os identificadores de executáveis, serviços, caminhos de configuração, registro, URLs e atualizador, sem renomear somente o arquivo final. A revisão deve incluir a cadeia completa de compilação e os scripts de desinstalação.
+
+## Correção de atribuição e licença no MSI
+
+- O preprocessor `res/msi/preprocess.py` deixou de substituir nomes dos autores, nome original do software ou URL de origem dentro de `Package/License.rtf`. A identidade comercial deve ser tratada separadamente da titularidade de direitos autorais.
+- O MSI definitivo Cognitiva **não foi criado nem liberado**; permanecem pendentes a análise de GUIDs, assinaturas e interações com o RustDesk original.
+- 2026-12-01: acrescentado bloqueio estático de coexistência e preservação explícita da licença original no gerador MSI.
