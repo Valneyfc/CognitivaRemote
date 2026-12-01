@@ -2091,6 +2091,27 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
             }
         }
     }
+    // Recursive cmd.exe deletion can follow a path replaced after the
+    // registry/metadata check (TOCTOU). For Cognitiva, leave the two directory
+    // trees for a future handle-based, verified cleanup implementation. The
+    // upstream product retains its original uninstall behavior.
+    let (remove_install_tree, remove_start_menu_tree) =
+        if cfg!(feature = "cognitiva-remote")
+            && crate::get_app_name() == "CognitivaRemote"
+        {
+            log::warn!(
+                "Cognitiva Remote uninstall skips recursive directory deletion; residual files require a verified cleanup"
+            );
+            (
+                "echo WARNING: Cognitiva Remote application files were preserved for safe cleanup".to_owned(),
+                "echo WARNING: Cognitiva Remote Start Menu directory was preserved for safe cleanup".to_owned(),
+            )
+        } else {
+            (
+                format!("if exist \"{path}\" rd /s /q \"{path}\""),
+                format!("if exist \"{start_menu}\" rd /s /q \"{start_menu}\""),
+            )
+        };
     Ok(format!(
         "
     {before_uninstall}
@@ -2098,12 +2119,14 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
     {uninstall_cert_cmd}
     reg delete {subkey} /f
     {uninstall_amyuni_idd}
-    if exist \"{path}\" rd /s /q \"{path}\"
-    if exist \"{start_menu}\" rd /s /q \"{start_menu}\"
+    {remove_install_tree}
+    {remove_start_menu_tree}
     if exist \"%PUBLIC%\\Desktop\\{app_name}.lnk\" del /f /q \"%PUBLIC%\\Desktop\\{app_name}.lnk\"
     if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" del /f /q \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\"
     ",
         before_uninstall=get_before_uninstall(kill_self)?,
+        remove_install_tree=remove_install_tree,
+        remove_start_menu_tree=remove_start_menu_tree,
         uninstall_amyuni_idd=if cfg!(feature = "cognitiva-remote")
             && crate::get_app_name() == "CognitivaRemote"
         {
