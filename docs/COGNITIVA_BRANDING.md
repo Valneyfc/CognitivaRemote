@@ -301,3 +301,13 @@ As verificações são executadas antes da preparação das ações administrati
 **Limite importante:** essa validação de caminhos é uma defesa preventiva, mas não elimina uma corrida de troca de diretório entre a verificação e comandos posteriores (`TOCTOU`). É necessária uma revisão do fluxo de exclusão por handles e a homologação Windows para comprovar a segurança da remoção. Nenhum instalador foi liberado, compilado ou testado nesta etapa.
 
 - 2026-12-01: adicionada rejeição de caminhos não absolutos, componentes relativos e reparse points antes das ações administrativas Cognitiva.
+
+## EXE Windows: desinstalação sem exclusão recursiva insegura
+
+O procedimento `get_uninstall()` utilizava `rd /s /q` para excluir a árvore de instalação e o diretório de atalhos do Menu Iniciar. A validação anterior de `InstallLocation`, reparse points e executável não elimina a possibilidade de substituição do diretório entre a checagem e a execução do script (TOCTOU), especialmente porque a exclusão ocorre posteriormente por `cmd.exe`.
+
+Para o perfil compilado `cognitiva-remote`, quando a identidade é `CognitivaRemote`, o script **não emite mais a exclusão recursiva dessas duas árvores**. Em vez disso, registra um aviso e preserva os arquivos para uma rotina futura de limpeza que verifique propriedade e trabalhe com referências de diretório seguras. A remoção de registros, serviço e atalhos específicos do produto segue o fluxo previsto; o RustDesk upstream e demais identidades conservam o comportamento anterior.
+
+**Consequência funcional conhecida:** a desinstalação EXE Cognitiva pode deixar o executável e outros arquivos residuais no disco. A limpeza automática completa não está implementada, e não se deve interpretar a remoção do registro como prova da exclusão desses arquivos. O verificador `scripts/verify_cognitiva_msi_safety.py` exige a manutenção desse bloqueio. A compilação, testes de execução e homologação permanecem pendentes.
+
+- 2026-12-01: desabilitada a exclusão recursiva via `rd /s /q` dos diretórios de instalação e Menu Iniciar no desinstalador EXE Cognitiva, preservando o upstream.
