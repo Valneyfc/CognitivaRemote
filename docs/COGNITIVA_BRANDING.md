@@ -239,3 +239,15 @@ Outro caso identificado foi a **segunda execução** do pré-processamento MSI. 
 Ainda não foi realizado build MSI nem homologação Windows; o preflight permanece bloqueante diante das demais pendências conhecidas. A inspeção do código-fonte não equivale a validar todos os caminhos de configuração em execução.
 
 - 2026-12-01: corrigidas a leitura das condições de remoção legada, a validação explícita das exclusões Cognitiva e a repetição do pré-processamento com componentes gerados.
+
+## Serviço Windows e registro de instalação: identidade comum
+
+O núcleo Windows agora possui `COGNITIVA_SERVICE_NAME=CognitivaRemote` sob a feature `cognitiva-remote` e uma função `windows_service_name()`. A função é usada pelo dispatcher, pelo registro do manipulador de eventos, pela consulta ao estado do serviço e pelos procedimentos nativos e legados de criação/remoção do serviço. Outros nomes personalizados continuam usando a identidade própria, sem impor o nome Cognitiva a distribuições upstream.
+
+O MSI recebe a definição `COGNITIVA_SERVICE_NAME` a partir de `--app-name` em `res/msi/preprocess.py`. As ações WiX de criar/iniciar, parar/excluir e consultar o serviço passam a usar a mesma definição, evitando que o nome comercial exibido no pacote seja interpretado como o nome do serviço.
+
+No mesmo perfil, a constante `COGNITIVA_REGISTRY_ROOT` aponta para `Software\\CognitivaRemote\\InstallState\\CognitivaRemote`, utilizada pela consulta de registro da instalação. A entrada correspondente do MSI continua derivada de `$(var.Product)`, cujo valor técnico validado para Cognitiva é `CognitivaRemote`.
+
+A auditoria estática `scripts/verify_cognitiva_msi_safety.py` confere a concordância explícita das definições entre núcleo e WiX. Os demais bloqueios de empacotamento continuam ativos: **não foi compilado, gerado ou homologado um instalador Cognitiva.**
+
+- 2026-12-01: sincronizadas as identidades técnicas de serviço e registro entre Rust Windows e MSI e reforçado o preflight para detectar divergências.
