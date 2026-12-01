@@ -524,31 +524,46 @@ def update_license_file(app_name):
 
 
 def replace_component_guids_in_wxs(app_name):
-    """Assign stable, product-specific component GUIDs for custom MSI builds.
+    """Derive idempotent, product-scoped WiX component GUIDs.
 
-    Windows Installer requires component identity to remain stable across
-    versions. Previously, random uuid4() values changed on every build.
-    The namespace includes the product name and original component GUID, so
-    separate branded products never reuse the upstream component identity.
+    A component's stable identity is its WiX Id plus relative source file.
+    Using the GUID found in the file is incorrect: subsequent preprocessing
+    would hash the previously generated GUID and change it on every run.
     """
-    langs_dir = Path(sys.argv[0]).parent.joinpath("Package")
-    for file_path in langs_dir.glob("**/*.wxs"):
-        relative_path = file_path.relative_to(langs_dir).as_posix()
+    package_dir = Path(__file__).resolve().parent / "Package"
+    component_tag = re.compile(r"<Component\\b[^>]*>")
+    component_id = re.compile(r'\\bId="([^"]+)"')
+    component_guid = re.compile(r'\\bGuid="([^"]+)"')
+
+    for file_path in package_dir.glob("**/*.wxs"):
+        relative_path = file_path.relative_to(package_dir).as_posix()
         with open(file_path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
+            content = f.read()
 
-        for i, line in enumerate(lines):
-            match = re.search(r'Component.+Guid="([^"]+)"', line)
-            if match:
-                original_guid = match.group(1)
-                scoped_id = f"cognitiva-msi/{app_name}/{relative_path}/{original_guid}"
-                stable_guid = uuid.uuid5(uuid.NAMESPACE_URL, scoped_id)
-                lines[i] = re.sub(
-                    r'Guid="[^"]+"', f'Guid="{stable_guid}"', line, count=1
+        def rewrite_component(match):
+            tag = match.group(0)
+            guid_match = component_guid.search(tag)
+            if guid_match is None:
+                return tag
+            id_match = component_id.search(tag)
+            if id_match is None:
+                raise ValueError(
+                    f"Component with Guid but no Id in {relative_path}"
                 )
+            identity = (
+                f"rustdesk-branded-msi/{app_name.casefold()}/"
+                f"{relative_path.casefold()}/{id_match.group(1).casefold()}"
+            )
+            stable_guid = str(uuid.uuid5(uuid.NAMESPACE_URL, identity)).upper()
+            return (
+                tag[:guid_match.start(1)] + stable_guid
+                + tag[guid_match.end(1):]
+            )
 
-        with open(file_path, "w", encoding="utf-8") as f:
-            f.writelines(lines)
+        updated = component_tag.sub(rewrite_component, content)
+        if updated != content:
+            with open(file_path, "w", encoding="utf-8") as f:
+                f.write(updated)
 
 
 if __name__ == "__main__":
