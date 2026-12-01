@@ -333,3 +333,13 @@ A função `install_me()`, em `src/platform/windows.rs`, utiliza o mecanismo já
 **Próxima pendência de codificação:** verificação dos arquivos efetivamente instalados, persistência de um registro de versão/atualização e rotina segura de limpeza por arquivo baseada em propriedade comprovada, preferencialmente com handles e validações resistentes a corridas de substituição. Nenhum instalador foi compilado, executado, homologado ou liberado nesta etapa.
 
 - 2026-12-01: integrado um manifesto JSON SHA-256 da origem do pacote ao handoff protegido do EXE Cognitiva, ainda sem limpeza automática.
+
+## Windows EXE: conferência SHA-256 dos arquivos instalados
+
+Foi implementada uma verificação não destrutiva `verify_installed_payload()` no módulo `src/platform/windows/ownership_manifest.rs`. A função lê o manifesto JSON do diretório instalado, valida seu esquema, identidade técnica e contagens, rejeita caminhos duplicados, absolutos ou inseguros e compara tamanho e SHA-256 de cada arquivo da distribuição com o conteúdo efetivamente encontrado no destino. A inspeção utiliza `symlink_metadata` e recusa pontos de nova análise em componentes e ancestrais dos caminhos. São aplicados limites de quantidade e tamanho total.
+
+Em `install_me()`, a verificação é executada depois do retorno bem-sucedido do instalador EXE e antes de informar sucesso à rotina chamadora. Uma divergência de conteúdo passa a causar erro de instalação. **Esse erro não significa rollback automático:** o script já pode ter copiado arquivos ou registrado serviços antes da verificação. A comparação é de leitura e não autoriza nenhuma exclusão automática.
+
+Limitações conhecidas: o manifesto é um retrato da **origem**, não um atestado independente de quem é proprietário do destino; o instalador ainda utiliza `XCOPY`, e o fluxo de atualização `update_me()` ainda precisa atualizar o manifesto para a nova versão. A verificação também não elimina substituições concorrentes após a leitura (TOCTOU). A exclusão recursiva dos diretórios Cognitiva continua desabilitada. O preflight estático foi reforçado; não foram executados build, testes Windows ou homologação.
+
+- 2026-12-01: adicionada conferência pós-instalação de arquivos, tamanhos e hashes SHA-256, sem exclusão nem rollback automático.
