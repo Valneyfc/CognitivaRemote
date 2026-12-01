@@ -547,6 +547,21 @@ if __name__ == "__main__":
     app_name = args.app_name
     dist_dir = Path(sys.argv[0]).parent.joinpath(args.dist_dir).resolve()
 
+    # Guard a product-specific standalone MSI before prepare_resources() or
+    # any other operation can rewrite WiX files. The RustDesk core still
+    # contains shared install/service identities and is NOT ready to coexist.
+    normalized_product = re.sub(r"[^a-z0-9]", "", app_name.lower())
+    if normalized_product == "cognitivaremote":
+        root = Path(__file__).resolve().parents[2]
+        preflight = root / "scripts" / "verify_cognitiva_msi_safety.py"
+        result = subprocess.run(
+            [sys.executable, str(preflight), "--root", str(root)],
+            check=False,
+        )
+        if result.returncode != 0:
+            print("Cognitiva Remote MSI preprocessing stopped: standalone identity is not ready.")
+            sys.exit(1)
+
     if not prepare_resources():
         sys.exit(-1)
 
