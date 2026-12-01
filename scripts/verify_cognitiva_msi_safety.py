@@ -28,6 +28,7 @@ def blockers(root: Path) -> list[str]:
     preprocess = source("res/msi/preprocess.py")
     native = source("flutter/windows/runner/main.cpp")
     windows = source("src/platform/windows.rs")
+    ownership_manifest = source("src/platform/windows/ownership_manifest.rs")
     build = source("build.py")
     broker = source("src/privacy_mode/win_topmost_window.rs")
     core = source("src/core_main.rs")
@@ -65,6 +66,29 @@ def blockers(root: Path) -> list[str]:
         and 'Guid="{uuid.uuid4()}"' not in preprocess
     ):
         problems.append("Generated MSI payload components do not have stable GUIDs")
+
+    # A source-payload manifest must be generated BEFORE EXE installation,
+    # staged as a protected handoff file and copied into the branded install
+    # directory. This is an inventory snapshot, never deletion authority.
+    if not (
+        'mod ownership_manifest;' in windows
+        and 'ownership_manifest::build_source_manifest(source_dir)?' in windows
+        and 'installer_files::ProtectedInstallFile::new(' in windows
+        and 'installer_handoff::directory::path()?.with_extension("json")' in windows
+        and 'copy_ownership_manifest' in windows
+        and 'ownership_manifest::MANIFEST_FILE' in windows
+        and 'staged_files.push(file);' in windows
+        and 'pub(super) fn build_source_manifest(' in ownership_manifest
+        and 'Sha256::new()' in ownership_manifest
+        and 'serde_json::to_vec_pretty(&manifest)?' in ownership_manifest
+        and '"kind": "source-payload-snapshot"' in ownership_manifest
+        and 'FILE_ATTRIBUTE_REPARSE_POINT' in ownership_manifest
+        and 'MAX_FILES' in ownership_manifest
+        and 'MAX_BYTES' in ownership_manifest
+        and 'fs::remove_file' not in ownership_manifest
+        and 'fs::remove_dir_all' not in ownership_manifest
+    ):
+        problems.append("Cognitiva EXE ownership manifest source snapshot is missing or unsafe")
 
     # XCOPY does not record payload ownership. The Cognitiva uninstall can
     # inventory residues, but must not delete unproven files or follow links.
