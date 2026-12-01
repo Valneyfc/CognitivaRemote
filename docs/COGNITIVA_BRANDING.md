@@ -107,3 +107,15 @@ Anteriormente, a ação `TerminateBrokers.SetParam` do MSI apontava incondiciona
 **Limitação:** essa mudança reduz a possibilidade de um instalador Cognitiva encerrar o broker do RustDesk original, mas não implementa um broker Cognitiva com esse nome e não libera o MSI para instalação. Ainda é necessária a adaptação coordenada dos executáveis, serviços, diretórios, protocolos e desinstalação.
 
 - 2026-12-01: removido o alvo fixo `RuntimeBroker_rustdesk.exe` dos procedimentos MSI personalizados, utilizando um identificador de processo específico do produto.
+
+## Proteção integrada ao pré-processamento MSI
+
+A geração do MSI Cognitiva agora verifica a separação de identidades **antes** de alterar os arquivos WiX. `res/msi/preprocess.py` executa `scripts/verify_cognitiva_msi_safety.py` quando `--app-name` representa `Cognitiva Remote` ou `CognitivaRemote`. Se os identificadores ainda não estiverem separados, encerra com código de erro e não prepara o MSI. O produto upstream RustDesk e outras marcas mantêm o comportamento existente.
+
+```sh
+python3 scripts/verify_cognitiva_msi_safety.py
+```
+
+A inspeção confirmou que o núcleo ainda usa `crate::get_app_name()` para o dispatcher e registro do serviço, enquanto o MSI recebe um nome comercial configurado separadamente. Também existem referências legadas de registro (`IS1`) e scripts que pressupõem `rustdesk.exe`. Renomear só o executável ou a janela seria insuficiente e poderia afetar instalações existentes. O verificador é uma barreira estática conservadora; passar no verificador **não** comprova compatibilidade operacional ou permissão de distribuição.
+
+- 2026-12-01: adicionado pré-flight obrigatório de identidade para a marca Cognitiva no processo de geração MSI, antes de qualquer mutação dos arquivos do instalador.
