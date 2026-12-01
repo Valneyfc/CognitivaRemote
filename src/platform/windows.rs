@@ -4207,7 +4207,7 @@ taskkill /F /IM {app_name}.exe{filter}
         // Do not mark the update as completed until every metadata write
         // succeeded; failure to clear UpdatePending also remains an error.
         let checked_registry_commands = format!(
-            "{checked_registry_commands}\\r\\nreg delete {subkey} /v UpdatePending /f || exit /b 27"
+            "{checked_registry_commands}\r\nreg delete {subkey} /v UpdatePending /f || exit /b 27"
         );
         run_cmds(checked_registry_commands, debug, "update_registry")?;
     }
