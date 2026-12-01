@@ -1713,6 +1713,18 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
     if get_windows_installer_state(&installed_subkey)? == Some(true) {
         bail!("Cannot install the EXE package over an existing MSI installation");
     }
+    // A fresh Cognitiva installation has no own uninstall registry entry.
+    // Never attempt to uninstall RustDesk as a preliminary step; only remove
+    // a previous Cognitiva install when its own location is registered.
+    #[cfg(feature = "cognitiva-remote")]
+    let uninstall_str = if crate::get_app_name() == "CognitivaRemote"
+        && get_reg_of(&get_valid_subkey(), "InstallLocation").is_empty()
+    {
+        String::new()
+    } else {
+        get_uninstall(false, false)?
+    };
+    #[cfg(not(feature = "cognitiva-remote"))]
     let uninstall_str = get_uninstall(false, false)?;
     let mut path = path.trim_end_matches('\\').to_owned();
     let (subkey, _path, start_menu, exe) = get_default_install_info();
@@ -1790,7 +1802,11 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{start_menu}\\\"
         );
         reg_value_start_menu_shortcuts = "1".to_owned();
     }
-    let install_printer = options.contains("printer") && is_win_10_or_greater();
+    // Until driver ownership is independent, a branded EXE must not alter
+    // the remote-printer installation shared with the upstream distribution.
+    let install_printer = options.contains("printer")
+        && is_win_10_or_greater()
+        && !cfg!(feature = "cognitiva-remote");
     if install_printer {
         reg_value_printer = "1".to_owned();
     }
@@ -1831,7 +1847,11 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
 ")
     };
 
-    let install_remote_printer = if install_printer {
+    let install_remote_printer = if cfg!(feature = "cognitiva-remote")
+        && crate::get_app_name() == "CognitivaRemote"
+    {
+        String::new()
+    } else if install_printer {
         // No need to use `|| true` here.
         // The script will not exit even if `--install-remote-printer` panics.
         format!("\"{}\" --install-remote-printer", &src_exe)
