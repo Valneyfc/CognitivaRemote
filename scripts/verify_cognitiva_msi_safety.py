@@ -26,6 +26,9 @@ def blockers(root: Path) -> list[str]:
     native = source("flutter/windows/runner/main.cpp")
     windows = source("src/platform/windows.rs")
     build = source("build.py")
+    broker = source("src/privacy_mode/win_topmost_window.rs")
+    core = source("src/core_main.rs")
+    cargo = source("Cargo.toml")
 
     problems = []
     if not re.search(r'set\(BINARY_NAME\s+"cognitivaremote"\)', cmake, re.I):
@@ -34,6 +37,17 @@ def blockers(root: Path) -> list[str]:
         problems.append("Native loader dependencies changed; re-audit before packaging")
     if 'RuntimeBroker_$(var.BrokerExecutableStem).exe' not in msi:
         problems.append("MSI still targets a shared runtime broker or uses an unreviewed broker name")
+    if not (
+        '#[cfg(all(windows, feature = "cognitiva-remote"))]' in broker
+        and 'WIN_TOPMOST_INJECTED_PROCESS_EXE: &\'static str = "RuntimeBroker_cognitivaremote.exe"' in broker
+    ):
+        problems.append("Cognitiva privacy-mode broker must have a dedicated filename")
+    if not (
+        'cognitiva-remote = []' in cargo
+        and '*name = "CognitivaRemote".to_owned();' in core
+        and 'COGNITIVA_REMOTE_BUILD' in build
+    ):
+        problems.append("Cognitiva runtime build identity feature is not synchronized")
     # Service dispatcher and MSI service installer MUST agree on one distinct
     # product-specific service identity. A display-only rename does not count.
     if "COGNITIVA_SERVICE_NAME" not in windows:
