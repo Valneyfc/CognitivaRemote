@@ -4004,6 +4004,24 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
             (reg_cmd, String::new())
         };
 
+    // An update may terminate between copying payload files and recording
+    // the verified version. Persist a diagnostic marker in Cognitiva's own
+    // install registry key before making any changes. Retrying the update is
+    // permitted; the marker is removed only after the verified version write.
+    #[cfg(feature = "cognitiva-remote")]
+    if app_name == "CognitivaRemote" && get_reg_of(&subkey, "UpdatePending") == "1" {
+        log::warn!(
+            "Cognitiva Remote detected an incomplete previous update; retrying with a new verified payload"
+        );
+    }
+    let begin_update_marker =
+        if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+            format!(
+                "reg add {subkey} /f /v UpdatePending /t REG_SZ /d 1 || exit /b 26"
+            )
+        } else {
+            String::new()
+        };
     let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
     let restore_service_cmd = if is_service_running {
         format!("sc start {}", &app_name)
@@ -4068,6 +4086,7 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
     let cmds = format!(
         "
 chcp 65001
+{begin_update_marker}
 sc stop {app_name}
 taskkill /F /IM {app_name}.exe{filter}
 {copy_exe}
@@ -4081,6 +4100,7 @@ taskkill /F /IM {app_name}.exe{filter}
 {sleep}
     ",
         app_name = app_name,
+        begin_update_marker = begin_update_marker,
         copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
         rename_exe = rename_exe_cmd(&src_exe, &path)?,
         copy_update_manifest = copy_update_manifest,
@@ -4184,6 +4204,11 @@ taskkill /F /IM {app_name}.exe{filter}
             })
             .collect::<Vec<_>>()
             .join("\r\n");
+        // Do not mark the update as completed until every metadata write
+        // succeeded; failure to clear UpdatePending also remains an error.
+        let checked_registry_commands = format!(
+            "{checked_registry_commands}\\r\\nreg delete {subkey} /v UpdatePending /f || exit /b 27"
+        );
         run_cmds(checked_registry_commands, debug, "update_registry")?;
     }
 
