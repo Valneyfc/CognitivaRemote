@@ -1186,6 +1186,14 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
 // Because the url is always `https://api.rustdesk.com/version/latest`.
 #[tokio::main(flavor = "current_thread")]
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
+    // A branded fork must never accept update metadata for the upstream
+    // RustDesk product. Until Cognitiva has a separately reviewed, signed
+    // release channel, report no update instead of contacting that channel.
+    #[cfg(all(windows, feature = "cognitiva-remote"))]
+    if get_app_name() == "CognitivaRemote" {
+        clear_software_update_url();
+        return Ok(());
+    }
     let (request, url) =
         hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
     let proxy_conf = Config::get_socks();
