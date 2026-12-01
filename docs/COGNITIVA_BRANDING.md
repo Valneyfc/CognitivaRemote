@@ -311,3 +311,13 @@ Para o perfil compilado `cognitiva-remote`, quando a identidade é `CognitivaRem
 **Consequência funcional conhecida:** a desinstalação EXE Cognitiva pode deixar o executável e outros arquivos residuais no disco. A limpeza automática completa não está implementada, e não se deve interpretar a remoção do registro como prova da exclusão desses arquivos. O verificador `scripts/verify_cognitiva_msi_safety.py` exige a manutenção desse bloqueio. A compilação, testes de execução e homologação permanecem pendentes.
 
 - 2026-12-01: desabilitada a exclusão recursiva via `rd /s /q` dos diretórios de instalação e Menu Iniciar no desinstalador EXE Cognitiva, preservando o upstream.
+
+## Windows EXE: inventário não destrutivo dos arquivos residuais
+
+O instalador EXE ainda utiliza `XCOPY` para copiar o conteúdo completo da distribuição, sem um manifesto que identifique individualmente os arquivos pertencentes ao Cognitiva Remote. Por isso, o desinstalador não deve apagar automaticamente todo o conteúdo do diretório apenas por encontrar o executável próprio.
+
+Foi implementada a função `inventory_cognitiva_residual_files()` em `src/platform/windows.rs` para o perfil `cognitiva-remote`. Antes de preparar a desinstalação EXE, ela valida o registro e o diretório da instalação própria, enumera os arquivos e subdiretórios, verifica metadados sem seguir links, rejeita reparse points e tipos de entrada não suportados e limita a 100.000 o número de entradas inspecionadas. A função registra apenas a quantidade de entradas residuais; **não apaga arquivos** e não toma a presença deles como evidência de propriedade. Em caso de erro de leitura ou de uma entrada redirecionada, impede a preparação do script.
+
+O preflight foi atualizado para exigir essa auditoria não destrutiva. A próxima implementação deverá registrar a posse dos arquivos no momento da instalação e associá-la a uma rotina de exclusão segura; a limpeza integral do produto ainda não está concluída. O inventário também não elimina condições de corrida posteriores ao percurso, razão pela qual a exclusão recursiva continua desabilitada.
+
+- 2026-12-01: implementado inventário conservador dos arquivos residuais do EXE, com limite de entradas e rejeição de redirecionamentos; compilação e homologação continuam pendentes.
