@@ -103,6 +103,8 @@ mod acl;
 pub(crate) mod installer_files;
 mod installer_handoff;
 mod installer_shell;
+#[cfg(feature = "cognitiva-remote")]
+mod ownership_manifest;
 pub(crate) mod keyboard;
 mod verified_update;
 mod msi_registry;
@@ -1911,6 +1913,36 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
         &exe,
         true,
     )?;
+    // Snapshot the source payload before elevation, and stage it in the
+    // existing ACL-protected installer handoff. This is provenance metadata,
+    // not authorization for deletion of installed files.
+    #[cfg(feature = "cognitiva-remote")]
+    let manifest_file = if crate::get_app_name() == "CognitivaRemote" {
+        let source_dir = std::path::Path::new(&src_exe)
+            .parent()
+            .ok_or_else(|| anyhow!("Cognitiva source executable has no directory"))?;
+        let bytes = ownership_manifest::build_source_manifest(source_dir)?;
+        let staging_path = installer_handoff::directory::path()?.with_extension("json");
+        Some(installer_files::ProtectedInstallFile::new(
+            &staging_path,
+            &bytes,
+        )?)
+    } else {
+        None
+    };
+    #[cfg(feature = "cognitiva-remote")]
+    let copy_ownership_manifest = if let Some(file) = manifest_file.as_ref() {
+        let from = installer_shell::path_for_cmd_environment(file.path())?;
+        format!(
+            "copy /Y \"{from}\" \"{path}\\\\{}\" > nul || exit /b 1",
+            ownership_manifest::MANIFEST_FILE
+        )
+    } else {
+        String::new()
+    };
+    #[cfg(not(feature = "cognitiva-remote"))]
+    let copy_ownership_manifest = String::new();
+
     // Remember to check if `update_me` need to be changed if changing the `cmds`.
     // No need to merge the existing dup code, because the code in these two functions are too critical.
     // New code should be written in a common function.
@@ -1920,6 +1952,7 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
 chcp 65001
 md \"{path}\"
 {copy_exe}
+{copy_ownership_manifest}
 reg add {subkey} /f
 reg add {subkey} /f /v DisplayIcon /t REG_SZ /d \"{display_icon}\"
 reg add {subkey} /f /v DisplayName /t REG_SZ /d \"{app_name}\"
@@ -1951,12 +1984,18 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
         sleep = if debug { "timeout 300" } else { "" },
         dels = if debug { "" } else { &dels },
         copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
+        copy_ownership_manifest = copy_ownership_manifest,
         import_config = get_import_config(&exe),
     );
+    let mut staged_files = vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file];
+    #[cfg(feature = "cognitiva-remote")]
+    if let Some(file) = manifest_file {
+        staged_files.push(file);
+    }
     run_cmds(
         InstallCommands {
             script: cmds,
-            files: vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file],
+            files: staged_files,
         },
         debug,
         "install",
