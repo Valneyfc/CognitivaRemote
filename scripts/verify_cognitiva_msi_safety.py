@@ -83,7 +83,12 @@ def blockers(root: Path) -> list[str]:
     if not (
         'fn verify_cognitiva_own_installation() -> ResultType<()>' in windows
         and 'get_reg_of(&key, "InstallLocation")' in windows
-        and 'install_dir.join("CognitivaRemote.exe").is_file()' in windows
+        and 'let installed_exe = install_dir.join("CognitivaRemote.exe");' in windows
+        and 'std::fs::symlink_metadata(&installed_exe)?' in windows
+        and 'FILE_ATTRIBUTE_REPARSE_POINT' in windows
+        and 'for ancestor in install_dir.ancestors()' in windows
+        and 'install_dir.is_absolute()' in windows
+        and 'std::path::Component::ParentDir' in windows
     ):
         problems.append("Cognitiva installation ownership verifier missing")
 
@@ -284,7 +289,9 @@ def blockers(root: Path) -> list[str]:
     if not (
         'Cognitiva Remote uninstall blocked: no own installation record' in windows
         and 'Cognitiva Remote uninstall blocked: unexpected installation directory' in windows
-        and 'CognitivaRemote.exe").is_file()' in windows
+        and 'std::fs::symlink_metadata(&installed_exe)?' in windows
+        and 'Cognitiva Remote uninstall blocked: redirected installation directory' in windows
+        and 'Cognitiva Remote uninstall blocked: redirected executable' in windows
     ):
         problems.append("Cognitiva uninstall has no own-installation guard")
     if 'rustdesk.exe' in build and "COGNITIVA_EXECUTABLE" not in build:
