@@ -170,3 +170,19 @@ A checagem utiliza **o perfil compilado**, e não a renomeação do arquivo exec
 **Limitações:** não é um mecanismo de autenticação nem uma barreira contra usuários administradores do Windows; não comprova isolamento de todos os serviços e processos auxiliares. O instalador Cognitiva permanece bloqueado até revisão completa do MSI, identidade do núcleo, caminhos e homologação de coexistência.
 
 - 2026-12-01: adicionada proteção nativa de escopo para criação e remoção de serviço no runner Cognitiva; compilação e testes Windows não executados.
+
+## Identidade comercial separada da identidade técnica no MSI
+
+O pré-processador `res/msi/preprocess.py` passou a aceitar `--display-name` sem alterar a identidade interna `--app-name`. O `Package/Package.wxs` usa `ProductDisplayName` para a identificação do pacote em **Programas e Recursos**, enquanto o executável, o serviço, as referências de registro e o `UpgradeCode` continuam baseados no nome técnico `Product`. O comportamento padrão de RustDesk e outras marcas não muda caso `--display-name` não seja fornecido.
+
+A distribuição Cognitiva define as identidades esperadas como `--app-name CognitivaRemote`, nome comercial `Cognitiva Remote` e fabricante `Cognitiva Software`. O pré-processador rejeita configurações Cognitiva incoerentes, **antes de modificar os arquivos WiX**, e continua chamando o preflight bloqueante enquanto a coexistência não estiver pronta.
+
+Exemplo de parâmetros para a futura etapa de empacotamento **após** a liberação do preflight:
+
+```powershell
+python preprocess.py --app-name CognitivaRemote --display-name "Cognitiva Remote" --manufacturer "Cognitiva Software" -d ../../rustdesk
+```
+
+O diretório `-d` do exemplo é o padrão da árvore de empacotamento upstream e não implica que uma distribuição compilada Cognitiva esteja presente nele. O MSI Cognitiva **não foi gerado** e não está liberado para distribuição; esse comando atualmente deverá ser interrompido pelo bloqueio preventivo. O verificador `scripts/verify_cognitiva_msi_safety.py` agora confere também as declarações de identidade comercial e técnica.
+
+- 2026-12-01: separados nome técnico e nome comercial do MSI, com validação de fabricante Cognitiva, mantendo o bloqueio preventivo de instalação.
