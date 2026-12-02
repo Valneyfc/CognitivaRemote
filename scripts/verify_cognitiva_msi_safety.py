@@ -576,6 +576,24 @@ def blockers(root: Path) -> list[str]:
         and 'args.manufacturer != "Cognitiva Software"' in preprocess
     ):
         problems.append("MSI display identity is not separated from technical identifiers")
+    # Windows Programs and Features must use Cognitiva-owned support links,
+    # not route branded client support to the RustDesk upstream tracker.
+    # Keep the upstream baseline intact for the original RustDesk package.
+    if not all(
+        needle in preprocess
+        for needle in (
+            'BASE_ARP_PROPERTIES = {',
+            'COGNITIVA_ARP_LINKS = {',
+            'https://suporte.cognitivasoftware.com.br',
+            'https://github.com/Valneyfc/CognitivaRemote',
+            'def default_arp_properties(app_name):',
+            'if app_name == "CognitivaRemote":',
+            'g_arpsystemcomponent.update(default_arp_properties(args.app_name))',
+            'g_arpsystemcomponent.update(custom_arp)',
+        )
+    ):
+        problems.append("Cognitiva MSI support links are not product-scoped")
+
     if not re.search(r'set\(BINARY_NAME\s+"cognitivaremote"\)', cmake, re.I):
         problems.append("Executable is not independently named cognitivaremote.exe")
     if 'LoadLibraryA("librustdesk.dll")' not in native:
