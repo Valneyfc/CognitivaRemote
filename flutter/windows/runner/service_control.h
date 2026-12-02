@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <winsvc.h>
+#include <wintrust.h>
+#include <softpub.h>
 
 #include <cstdio>
 #include <cwchar>
@@ -153,6 +155,35 @@ inline DWORD VerifyCognitivaInspectionExecutable(const wchar_t* path) {
   return ERROR_SUCCESS;
 }
 
+// A valid Authenticode signature is necessary for Cognitiva MSI inspection,
+// but NOT sufficient: this does not pin the approved Cognitiva publisher.
+// Offline/revocation-provider failures are denied rather than bypassed.
+inline DWORD VerifyCognitivaAuthenticode(const wchar_t* path) {
+  WINTRUST_FILE_INFO file{};
+  file.cbStruct = sizeof(file);
+  file.pcwszFilePath = path;
+
+  WINTRUST_DATA trust{};
+  trust.cbStruct = sizeof(trust);
+  trust.dwUIChoice = WTD_UI_NONE;
+  trust.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
+  trust.dwUnionChoice = WTD_CHOICE_FILE;
+  trust.pFile = &file;
+  trust.dwStateAction = WTD_STATEACTION_VERIFY;
+  trust.dwProvFlags = WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT |
+                      WTD_DISABLE_MD2_MD4;
+  GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+  // WinVerifyTrust returns provider-specific LONG status values. Accept only
+  // exact ERROR_SUCCESS (not SUCCEEDED/FAILED HRESULT interpretation).
+  const LONG status = WinVerifyTrust(INVALID_HANDLE_VALUE, &action, &trust);
+  trust.dwStateAction = WTD_STATEACTION_CLOSE;
+  const LONG close_status = WinVerifyTrust(INVALID_HANDLE_VALUE, &action, &trust);
+  if (status != ERROR_SUCCESS || close_status != ERROR_SUCCESS) {
+    return ERROR_ACCESS_DENIED;
+  }
+  return ERROR_SUCCESS;
+}
+
 // Read-only MSI preflight. This is deliberately separate from StartService
 // and DeleteService and must never be treated as proof of file ownership.
 // On a clean install, an absent Cognitiva service is expected; on removal,
@@ -169,6 +200,11 @@ inline DWORD InspectCognitivaService(const wchar_t* name,
       VerifyCognitivaInspectionExecutable(expected_executable);
   if (verified_file != ERROR_SUCCESS) {
     return verified_file;
+  }
+  const DWORD verified_signature =
+      VerifyCognitivaAuthenticode(expected_executable);
+  if (verified_signature != ERROR_SUCCESS) {
+    return verified_signature;
   }
   const std::wstring expected =
       L"\"" + std::wstring(expected_executable) + L"\" --service";
