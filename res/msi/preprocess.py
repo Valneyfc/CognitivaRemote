@@ -39,6 +39,27 @@ g_arpsystemcomponent = {
     },
 }
 
+COGNITIVA_ARP_LINKS = {
+    "Contact": "https://suporte.cognitivasoftware.com.br",
+    "HelpLink": "https://suporte.cognitivasoftware.com.br",
+    "ReadMe": "https://github.com/Valneyfc/CognitivaRemote",
+}
+
+
+def default_arp_properties(app_name):
+    """Return per-product MSI support links, retaining upstream attribution.
+
+    These are Windows Add/Remove Programs metadata, not software copyright,
+    the upstream project's repository, or a replacement for the AGPL license.
+    Callers may override values using the existing --custom-arp option.
+    """
+    properties = {name: value.copy() for name, value in g_arpsystemcomponent.items()}
+    if app_name == "CognitivaRemote":
+        for name, url in COGNITIVA_ARP_LINKS.items():
+            properties[name]["v"] = url
+    return properties
+
+
 def default_revision_version():
     return int(datetime.datetime.now().timestamp() / 60)
 
@@ -435,6 +456,10 @@ def gen_custom_ARPSYSTEMCOMPONENT(args, _dist_dir):
         print("ARPSYSTEMCOMPONENT is not allowed; native MSI ARP registration must remain visible.")
         return False
 
+    # Reset in-process defaults before applying custom metadata, so a branded
+    # invocation cannot contaminate a later RustDesk invocation (or vice versa).
+    g_arpsystemcomponent.clear()
+    g_arpsystemcomponent.update(default_arp_properties(args.app_name))
     g_arpsystemcomponent.update(custom_arp)
 
     if not gen_native_arp_properties():
