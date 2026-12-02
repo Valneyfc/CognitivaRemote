@@ -598,7 +598,7 @@ inline DWORD InspectCognitivaRecovery(const wchar_t* name,
   std::fwprintf(stderr,
                 L"COGNITIVA_RECOVERY version=2 state=%ls previous_state=%ls "
                 L"trend=%ls action=%ls checkpoint=%lu previous_checkpoint=%lu "
-                L"wait_hint_ms=%lu observation_ms=%lu\\n",
+                L"wait_hint_ms=%lu observation_ms=%lu\n",
                 CognitivaRecoveryStateLabel(second.dwCurrentState),
                 CognitivaRecoveryStateLabel(first.dwCurrentState), trend,
                 pending ? L"observe_or_review" : L"manual_review",
