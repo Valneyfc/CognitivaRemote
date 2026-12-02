@@ -94,6 +94,56 @@ inline bool IsCognitivaExecutablePath(const wchar_t* path) {
   return _wcsicmp(base, L"CognitivaRemote.exe") == 0;
 }
 
+// A staged MSI probe may only examine the executable actually running this
+// command. Reject relative paths, redirected targets and path substitution.
+// This does not verify Authenticode signatures or immutable file ownership.
+inline DWORD VerifyCognitivaInspectionExecutable(const wchar_t* path) {
+  if (!path || !*path || !IsCognitivaExecutablePath(path) ||
+      std::wcslen(path) >= 32768) {
+    return ERROR_INVALID_PARAMETER;
+  }
+  // Only absolute drive paths; network, device and relative paths require
+  // a separate installation security review.
+  if (!((path[0] >= L'A' && path[0] <= L'Z') ||
+        (path[0] >= L'a' && path[0] <= L'z')) ||
+      path[1] != L':' || path[2] != L'\\') {
+    return ERROR_ACCESS_DENIED;
+  }
+  std::vector<wchar_t> module_path(32768, L'\\0');
+  const DWORD length = GetModuleFileNameW(nullptr, module_path.data(),
+                                          static_cast<DWORD>(module_path.size()));
+  if (length == 0) {
+    return GetLastError();
+  }
+  if (length >= module_path.size() ||
+      _wcsicmp(module_path.data(), path) != 0) {
+    return ERROR_ACCESS_DENIED;
+  }
+  // Detect links/junctions in every path component before querying SCM.
+  // Races after this check remain possible and require handle-based review.
+  std::wstring current(path, 3);
+  for (size_t i = 3; i <= std::wcslen(path); ++i) {
+    if (path[i] != L'\\' && path[i] != L'\\0') {
+      continue;
+    }
+    if (i > 3) {
+      current.assign(path, i);
+      const DWORD attributes = GetFileAttributesW(current.c_str());
+      if (attributes == INVALID_FILE_ATTRIBUTES) {
+        return GetLastError();
+      }
+      if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        return ERROR_ACCESS_DENIED;
+      }
+      if (path[i] == L'\\0' &&
+          (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return ERROR_ACCESS_DENIED;
+      }
+    }
+  }
+  return ERROR_SUCCESS;
+}
+
 // Read-only MSI preflight. This is deliberately separate from StartService
 // and DeleteService and must never be treated as proof of file ownership.
 // On a clean install, an absent Cognitiva service is expected; on removal,
@@ -105,6 +155,11 @@ inline DWORD InspectCognitivaService(const wchar_t* name,
       wcschr(expected_executable, L'"') ||
       !IsCognitivaExecutablePath(expected_executable)) {
     return ERROR_INVALID_PARAMETER;
+  }
+  const DWORD verified_file =
+      VerifyCognitivaInspectionExecutable(expected_executable);
+  if (verified_file != ERROR_SUCCESS) {
+    return verified_file;
   }
   const std::wstring expected =
       L"\"" + std::wstring(expected_executable) + L"\" --service";
