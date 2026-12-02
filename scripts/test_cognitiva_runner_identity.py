@@ -534,27 +534,39 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertNotIn("rollback_completed", install)
         self.assertNotIn("rollback_succeeded", install)
 
-    def test_running_state_is_confirmed_and_deletion_is_only_requested(self):
+    def test_running_and_stopping_transitions_are_bounded_and_progress_aware(self):
         header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
             encoding="utf-8"
         )
-        begin = header.index("inline DWORD VerifyCognitivaServiceRunning(")
-        end = header.index("inline DWORD RemoveService(", begin)
-        observer = header[begin:end]
+        start = header.index("inline DWORD WaitForCognitivaServiceState(")
+        end = header.index("inline DWORD RemoveService(", start)
+        observer = header[start:end]
         for marker in (
             "QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,",
-            "state.dwCurrentState == SERVICE_RUNNING",
-            "state.dwCurrentState != SERVICE_START_PENDING",
-            "state.dwCurrentState != SERVICE_CONTINUE_PENDING",
-            "GetTickCount64() - started >= kStopTimeoutMilliseconds",
+            "state.dwCurrentState == desired_state",
+            "state.dwCurrentState != pending_state",
+            "state.dwCurrentState != alternative_pending_state",
+            "state.dwCheckPoint != checkpoint",
+            "state.dwWaitHint",
+            "now - started >= kStopTimeoutMilliseconds",
+            "now - progress_at >= stall_limit",
+            "Sleep(static_cast<DWORD>(remaining < poll ? remaining : poll))",
             "return ERROR_TIMEOUT;",
+            "SERVICE_RUNNING",
+            "SERVICE_START_PENDING",
+            "SERVICE_CONTINUE_PENDING",
+            "SERVICE_STOPPED",
+            "SERVICE_STOP_PENDING",
+            "inline DWORD StopCognitivaService(",
         ):
             self.assertIn(marker, observer)
-        for forbidden in ("CreateServiceW(", "DeleteService(", "StartServiceW(",
-                          "ControlService(", "ChangeServiceConfigW("):
+        for forbidden in ("CreateServiceW(", "DeleteService(",
+                          "ChangeServiceConfigW("):
             self.assertNotIn(forbidden, observer)
-
+        self.assertEqual(observer.count("ControlService("), 1)
+        self.assertIn("return WaitForCognitivaServiceState(", observer)
         removal = header[end:header.index("inline DWORD RollbackCreatedCognitivaService(")]
+        self.assertIn("StopCognitivaService(service.get()) : StopService(service.get())", removal)
         self.assertIn('CognitivaServicePartial(L"stopped_confirmed", ERROR_SUCCESS)', removal)
         self.assertIn('CognitivaServicePartial(L"delete_requested", ERROR_SUCCESS)', removal)
         self.assertIn('CognitivaServicePartial(L"delete_pending", error)', removal)
@@ -563,7 +575,6 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
             removal.index("DeleteService(service.get())"),
         )
         self.assertNotIn('L"delete_completed"', removal)
-
         install = header[header.index("inline DWORD InstallService("):
                          header.index("// This guard runs before")]
         self.assertIn("SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG | READ_CONTROL", install)
@@ -572,10 +583,6 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertIn('CognitivaServicePartial(L"existing_run_unconfirmed", observed)', install)
         self.assertIn('CognitivaServiceFailure(L"install.start_observation", observed)', install)
         self.assertIn('CognitivaServiceFailure(L"install.existing_observation", observed)', install)
-        self.assertLess(
-            install.index("const DWORD observed = VerifyCognitivaServiceRunning(service.get())"),
-            install.index('CognitivaServicePartial(L"start_unconfirmed", observed)'),
-        )
 
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
