@@ -115,3 +115,11 @@ Foi corrigido o ponto comum `setServerConfig` em `flutter/lib/common.dart`: ante
 Foi adicionada regressão estática em `scripts/test_cognitiva_uri_contract.py`. Alterações gravadas no GitHub e relidas, mas testes e build não executados. Faltam revisão integral das demais configurações/telas, consistência dos instaladores e atualizador, assinatura e homologação de conexão real com infraestrutura OSS, mantendo consentimento e autenticação.
 
 **Avaliação de conclusão:** a base de código do Windows está avançada, porém a ausência de build/homologação impede afirmar percentual ou prazo preciso. A codificação deve continuar fechando lacunas P0 concretas antes de testes finais.
+
+## Etapa P0 — preservar campos quando importação de servidor é rejeitada (2026-12-02)
+
+A revisão de `setServerConfig` em `flutter/lib/common.dart` identificou outro defeito: os quatro campos visíveis (ID/rendezvous, relay, API e chave pública) eram substituídos antes da conclusão da validação. Uma importação inválida podia deixar a interface exibindo dados que não haviam sido efetivamente persistidos. A gravação dos campos foi deslocada para depois das verificações de ID/relay e URL de API, imediatamente antes da leitura e da persistência das opções. Também foram adicionadas salvaguardas de tamanho mínimo das listas de controllers (4) e mensagens de erro (3), retornando `false` quando a estrutura do formulário é incompatível.
+
+Este ajuste não cria um mecanismo transacional para as quatro chamadas subsequentes de `mainSetOption`; portanto, erros de I/O ocorridos entre gravações ainda exigem revisão e validação de execução. Não foram alterados servidores HBBS/HBBR, credenciais, autenticação ou mecanismos de consentimento. A verificação estática em `scripts/test_cognitiva_uri_contract.py` foi ampliada. Testes, compilação e homologação continuam pendentes.
+
+**Para concluir o escopo Windows inicialmente proposto:** ainda resta revisão funcional consolidada das telas e do fluxo de conexão, fechamento dos caminhos de instalação/atualização e isolamento, mais execução real de build, testes, assinatura e homologação. Não é possível inferir porcentagem ou prazo com segurança antes desses testes.
