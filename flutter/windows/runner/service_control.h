@@ -181,6 +181,93 @@ inline DWORD VerifyStableCognitivaServiceConfig(SC_HANDLE service,
   return ERROR_SUCCESS;
 }
 
+// A read-only policy for an existing service security descriptor. Do not
+// grant privileges or alter ACLs from an MSI preflight. Any ambiguous owner,
+// DACL, ACE or query result fails closed.
+inline DWORD ReadCognitivaServiceSecurity(SC_HANDLE service,
+                                           std::vector<BYTE>& snapshot) {
+  DWORD required = 0;
+  if (QueryServiceObjectSecurity(service,
+                                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                                 nullptr, 0, &required)) {
+    return ERROR_INVALID_DATA;
+  }
+  const DWORD probe = GetLastError();
+  if (probe != ERROR_INSUFFICIENT_BUFFER ||
+      required < SECURITY_DESCRIPTOR_MIN_LENGTH || required > 65536) {
+    return probe == ERROR_INSUFFICIENT_BUFFER ? ERROR_INVALID_DATA : probe;
+  }
+  std::vector<ULONG_PTR> storage(
+      (required + sizeof(ULONG_PTR) - 1) / sizeof(ULONG_PTR));
+  auto* descriptor = reinterpret_cast<PSECURITY_DESCRIPTOR>(storage.data());
+  if (!QueryServiceObjectSecurity(
+          service, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+          descriptor, static_cast<DWORD>(storage.size() * sizeof(ULONG_PTR)),
+          &required)) {
+    return GetLastError();
+  }
+  if (!IsValidSecurityDescriptor(descriptor)) return ERROR_INVALID_DATA;
+  PSID owner = nullptr;
+  BOOL owner_defaulted = FALSE;
+  if (!GetSecurityDescriptorOwner(descriptor, &owner, &owner_defaulted) ||
+      !owner || !IsValidSid(owner) ||
+      !(IsWellKnownSid(owner, WinLocalSystemSid) ||
+        IsWellKnownSid(owner, WinBuiltinAdministratorsSid))) {
+    return ERROR_ACCESS_DENIED;
+  }
+  BOOL dacl_present = FALSE;
+  BOOL dacl_defaulted = FALSE;
+  PACL dacl = nullptr;
+  if (!GetSecurityDescriptorDacl(descriptor, &dacl_present, &dacl,
+                                 &dacl_defaulted) ||
+      !dacl_present || !dacl || !IsValidAcl(dacl)) {
+    return ERROR_ACCESS_DENIED;
+  }
+  const GENERIC_MAPPING service_rights = {
+      READ_CONTROL | SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS |
+          SERVICE_INTERROGATE | SERVICE_ENUMERATE_DEPENDENTS,
+      READ_CONTROL | SERVICE_CHANGE_CONFIG,
+      READ_CONTROL | SERVICE_START | SERVICE_STOP | SERVICE_PAUSE_CONTINUE |
+          SERVICE_USER_DEFINED_CONTROL,
+      SERVICE_ALL_ACCESS};
+  const DWORD dangerous = SERVICE_CHANGE_CONFIG | SERVICE_STOP |
+      SERVICE_PAUSE_CONTINUE | SERVICE_USER_DEFINED_CONTROL |
+      WRITE_DAC | WRITE_OWNER | DELETE;
+  for (DWORD i = 0; i < dacl->AceCount; ++i) {
+    void* ace = nullptr;
+    if (!GetAce(dacl, i, &ace) || !ace) return ERROR_INVALID_DATA;
+    const auto* header = static_cast<ACE_HEADER*>(ace);
+    if (header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
+        header->AceSize < sizeof(ACCESS_ALLOWED_ACE)) {
+      return ERROR_ACCESS_DENIED;
+    }
+    const auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+    PSID trustee = const_cast<DWORD*>(&allowed->SidStart);
+    if (!IsValidSid(trustee)) return ERROR_INVALID_DATA;
+    DWORD mask = allowed->Mask;
+    MapGenericMask(&mask, const_cast<GENERIC_MAPPING*>(&service_rights));
+    if ((mask & dangerous) &&
+        !IsWellKnownSid(trustee, WinLocalSystemSid) &&
+        !IsWellKnownSid(trustee, WinBuiltinAdministratorsSid)) {
+      return ERROR_ACCESS_DENIED;
+    }
+  }
+  const auto* begin = reinterpret_cast<const BYTE*>(descriptor);
+  snapshot.assign(begin, begin + required);
+  return ERROR_SUCCESS;
+}
+
+inline DWORD VerifyStableCognitivaServiceSecurity(SC_HANDLE service) {
+  std::vector<BYTE> first;
+  std::vector<BYTE> second;
+  DWORD result = ReadCognitivaServiceSecurity(service, first);
+  if (result != ERROR_SUCCESS) return result;
+  result = ReadCognitivaServiceSecurity(service, second);
+  if (result != ERROR_SUCCESS) return result;
+  return first == second ? ERROR_SUCCESS : ERROR_RETRY;
+}
+
 inline bool IsCognitivaExecutablePath(const wchar_t* path) {
   if (!path || !*path) {
     return false;
@@ -409,14 +496,17 @@ inline DWORD InspectCognitivaService(const wchar_t* name,
     return GetLastError();
   }
   ServiceHandle service(
-      OpenServiceW(manager.get(), name, SERVICE_QUERY_CONFIG),
+      OpenServiceW(manager.get(), name, SERVICE_QUERY_CONFIG | READ_CONTROL),
       CloseServiceHandle);
   if (!service) {
     const DWORD error = GetLastError();
     return allow_absent && error == ERROR_SERVICE_DOES_NOT_EXIST
                ? ERROR_SUCCESS : error;
   }
-  return VerifyStableCognitivaServiceConfig(service.get(), expected);
+  const DWORD verified_config =
+      VerifyStableCognitivaServiceConfig(service.get(), expected);
+  if (verified_config != ERROR_SUCCESS) return verified_config;
+  return VerifyStableCognitivaServiceSecurity(service.get());
 }
 
 inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executable,
