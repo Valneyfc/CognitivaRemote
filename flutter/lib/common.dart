@@ -3684,20 +3684,67 @@ Future<bool> setServerConfig(
       return false;
     }
   }
+  // Cognitiva: a four-option change is not a database transaction. Keep a
+  // best-effort snapshot for failure recovery, and verify each stored option
+  // before presenting the imported configuration as successfully applied.
+  final keys = <String>[
+    'custom-rendezvous-server', 'relay-server', 'api-server', 'key'
+  ];
+  final values = <String>[
+    config.idServer, config.relayServer, config.apiServer, config.key
+  ];
+  final oldApiServer = await bind.mainGetApiServer();
+  if (isCognitivaRemoteDistribution) {
+    final previous = <String>[];
+    try {
+      for (final key in keys) {
+        if (isOptionFixed(key)) return false;
+        previous.add(bind.mainGetOptionSync(key: key));
+      }
+    } catch (_) {
+      return false;
+    }
+    var attempted = -1;
+    try {
+      for (var i = 0; i < keys.length; i++) {
+        attempted = i;
+        await bind.mainSetOption(key: keys[i], value: values[i]);
+        if (bind.mainGetOptionSync(key: keys[i]) != values[i]) {
+          throw StateError('Server option not confirmed');
+        }
+      }
+    } catch (_) {
+      // Rollback is best effort, not atomic. Never log configuration values.
+      // Include the option whose write failed: it might have been persisted.
+      var restored = true;
+      for (var i = attempted; i >= 0; i--) {
+        try {
+          await bind.mainSetOption(key: keys[i], value: previous[i]);
+          if (bind.mainGetOptionSync(key: keys[i]) != previous[i]) {
+            restored = false;
+          }
+        } catch (_) {
+          restored = false;
+        }
+      }
+      if (!restored) {
+        // Do not claim recovery after a partially persisted configuration.
+        debugPrint('Cognitiva Remote: server configuration recovery unconfirmed.');
+      }
+      return false;
+    }
+  } else {
+    // Keep the original sequential storage for upstream and custom clients.
+    for (var i = 0; i < keys.length; i++) {
+      await bind.mainSetOption(key: keys[i], value: values[i]);
+    }
+  }
   if (controllers != null) {
     controllers[0].text = config.idServer;
     controllers[1].text = config.relayServer;
     controllers[2].text = config.apiServer;
     controllers[3].text = config.key;
   }
-  final oldApiServer = await bind.mainGetApiServer();
-
-  // should set one by one
-  await bind.mainSetOption(
-      key: 'custom-rendezvous-server', value: config.idServer);
-  await bind.mainSetOption(key: 'relay-server', value: config.relayServer);
-  await bind.mainSetOption(key: 'api-server', value: config.apiServer);
-  await bind.mainSetOption(key: 'key', value: config.key);
   final newApiServer = await bind.mainGetApiServer();
   if (oldApiServer.isNotEmpty &&
       oldApiServer != newApiServer &&
