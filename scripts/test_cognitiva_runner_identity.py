@@ -464,6 +464,43 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         )
         self.assertIn("stage, category, error", classifier)
 
+    def test_versioned_command_outcome_preserves_exit_code_and_redacts_arguments(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("inline const wchar_t* CognitivaServiceOperationLabel(")
+        end = header.index("inline std::optional<DWORD> HandleCommand(", start)
+        structured = header[start:end]
+        for marker in (
+            'return L"inspect_install";',
+            'return L"inspect_removal";',
+            'return L"create_rollback";',
+            'return L"create";',
+            'return L"remove";',
+            'return L"invalid";',
+            "struct CognitivaServiceOutcome {",
+            "DWORD windows_error;",
+            'return {error, operation, L"success", L"none"};',
+            'return {error, operation, L"failure", CognitivaServiceFailureCategory(kind)};',
+            'COGNITIVA_RESULT version=1 operation=%ls status=%ls ',
+            "category=%ls windows_error=%lu",
+        ):
+            self.assertIn(marker, structured)
+        for forbidden in ("std::wstring(args[", "args[4]", "GetCommandLineW(",
+                          "CreateServiceW(", "DeleteService("):
+            self.assertNotIn(forbidden, structured)
+        dispatch = header[end:]
+        self.assertIn("const DWORD result = RunCommand(count, args);", dispatch)
+        self.assertIn("if (IsCognitivaRunner())", dispatch)
+        self.assertIn("EmitCognitivaServiceOutcome(MakeCognitivaServiceOutcome(", dispatch)
+        self.assertIn("CognitivaServiceOperationLabel(count, args), result", dispatch)
+        self.assertLess(
+            dispatch.index("EmitCognitivaServiceOutcome("),
+            dispatch.index("LocalFree(args);"),
+        )
+        self.assertIn("if (result != ERROR_SUCCESS && !IsCognitivaRunner())", dispatch)
+        self.assertIn("return result;", dispatch)
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
