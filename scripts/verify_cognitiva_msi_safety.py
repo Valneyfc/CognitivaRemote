@@ -792,6 +792,27 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva service mutation ownership and ACL guard is missing")
 
+    # Rollback must never delete a service whose identity/ACL verification
+    # failed, nor any registration merely reused from an older installation.
+    rollback_begin = service_control.find("inline DWORD RollbackCreatedCognitivaService(")
+    install_begin = service_control.find("inline DWORD InstallService(", rollback_begin)
+    rollback_helper = service_control[rollback_begin:install_begin] if rollback_begin >= 0 and install_begin > rollback_begin else ""
+    installation_start = service_control.find("inline DWORD InstallService(")
+    installation_end = service_control.find("// This guard runs before", installation_start)
+    installed_service = service_control[installation_start:installation_end] if installation_start >= 0 and installation_end > installation_start else ""
+    if not (
+        "VerifyCognitivaMutableService(service, expected)" in rollback_helper
+        and "if (verified != ERROR_SUCCESS) return verified;" in rollback_helper
+        and "DeleteService(service)" in rollback_helper
+        and rollback_helper.index("VerifyCognitivaMutableService(") < rollback_helper.index("DeleteService(")
+        and "const bool created = service != nullptr;" in installed_service
+        and "if (verify_existing && created)" in installed_service
+        and "RollbackCreatedCognitivaService(" in installed_service
+        and "if (rollback_on_failure && created" in installed_service
+        and "else if (!DeleteService(service.get()))" in installed_service
+    ):
+        problems.append("Cognitiva service rollback may delete an unverified or reused service")
+
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
     if not all(marker in service_control for marker in (
