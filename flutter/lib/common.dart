@@ -3668,12 +3668,21 @@ Future<bool> setServerConfig(
       return false;
     }
   }
-  // api
-  if (config.apiServer.isNotEmpty && errMsgs != null) {
-    if (!config.apiServer.startsWith('http://') &&
-        !config.apiServer.startsWith('https://')) {
-      errMsgs[2].value =
-          '${translate("API Server")}: ${translate("invalid_http")}';
+  // Validate the API endpoint regardless of whether this call has a form
+  // error widget (imports may call setServerConfig without errMsgs).
+  // Do not accept credentials in the URL or malformed/non-HTTP endpoints.
+  if (config.apiServer.isNotEmpty) {
+    final apiUri = Uri.tryParse(config.apiServer);
+    if (apiUri == null ||
+        (apiUri.scheme != 'http' && apiUri.scheme != 'https') ||
+        !apiUri.hasAuthority ||
+        apiUri.host.isEmpty ||
+        apiUri.userInfo.isNotEmpty ||
+        apiUri.hasFragment) {
+      if (errMsgs != null && errMsgs.length > 2) {
+        errMsgs[2].value =
+            '${translate("API Server")}: ${translate("invalid_http")}';
+      }
       return false;
     }
   }
