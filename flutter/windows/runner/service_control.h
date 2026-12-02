@@ -98,8 +98,11 @@ inline bool IsCognitivaExecutablePath(const wchar_t* path) {
 // command. Reject relative paths, redirected targets and path substitution.
 // This does not verify Authenticode signatures or immutable file ownership.
 inline DWORD VerifyCognitivaInspectionExecutable(const wchar_t* path) {
-  if (!path || !*path || !IsCognitivaExecutablePath(path) ||
-      std::wcslen(path) >= 32768) {
+  if (!path || !*path || !IsCognitivaExecutablePath(path)) {
+    return ERROR_INVALID_PARAMETER;
+  }
+  const size_t path_length = std::wcslen(path);
+  if (path_length < 3 || path_length >= 32768) {
     return ERROR_INVALID_PARAMETER;
   }
   // Only absolute drive paths; network, device and relative paths require
@@ -109,7 +112,7 @@ inline DWORD VerifyCognitivaInspectionExecutable(const wchar_t* path) {
       path[1] != L':' || path[2] != L'\\') {
     return ERROR_ACCESS_DENIED;
   }
-  std::vector<wchar_t> module_path(32768, L'\\0');
+  std::vector<wchar_t> module_path(32768, L'\0');
   const DWORD length = GetModuleFileNameW(nullptr, module_path.data(),
                                           static_cast<DWORD>(module_path.size()));
   if (length == 0) {
@@ -122,10 +125,16 @@ inline DWORD VerifyCognitivaInspectionExecutable(const wchar_t* path) {
   // Detect links/junctions in every path component before querying SCM.
   // Races after this check remain possible and require handle-based review.
   std::wstring current(path, 3);
-  for (size_t i = 3; i <= std::wcslen(path); ++i) {
-    if (path[i] != L'\\' && path[i] != L'\\0') {
+  size_t component_start = 3;
+  for (size_t i = 3; i <= path_length; ++i) {
+    if (path[i] != L'\\' && path[i] != L'\0') {
       continue;
     }
+    const std::wstring_view part(path + component_start, i - component_start);
+    if (part.empty() || part == L"." || part == L"..") {
+      return ERROR_ACCESS_DENIED;
+    }
+    component_start = i + 1;
     if (i > 3) {
       current.assign(path, i);
       const DWORD attributes = GetFileAttributesW(current.c_str());
@@ -135,7 +144,7 @@ inline DWORD VerifyCognitivaInspectionExecutable(const wchar_t* path) {
       if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
         return ERROR_ACCESS_DENIED;
       }
-      if (path[i] == L'\\0' &&
+      if (path[i] == L'\0' &&
           (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
         return ERROR_ACCESS_DENIED;
       }
