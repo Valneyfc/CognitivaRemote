@@ -585,7 +585,7 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertIn('CognitivaServiceFailure(L"install.start_observation", observed)', install)
         self.assertIn('CognitivaServiceFailure(L"install.existing_observation", observed)', install)
 
-    def test_recovery_inspection_is_read_only_and_identity_scoped(self):
+    def test_recovery_inspection_compares_bounded_read_only_snapshots(self):
         header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
             encoding="utf-8"
         )
@@ -598,16 +598,30 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
             "SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS |",
             "VerifyStableCognitivaServiceConfig(service.get(), expected)",
             "VerifyStableCognitivaServiceSecurity(service.get())",
-            "QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,",
-            'COGNITIVA_RECOVERY version=1 state=%ls action=%ls ',
-            "checkpoint=%lu wait_hint_ms=%lu",
+            "SERVICE_STATUS_PROCESS first{};",
+            "SERVICE_STATUS_PROCESS second{};",
+            "constexpr DWORD kRecoveryObservationMilliseconds = 200;",
+            "Sleep(kRecoveryObservationMilliseconds);",
+            "final_config",
+            "final_security",
+            "first.dwCurrentState != second.dwCurrentState",
+            "first.dwCheckPoint != second.dwCheckPoint",
+            'L"state_changed"',
+            'L"checkpoint_changed"',
+            'L"unchanged"',
+            "COGNITIVA_RECOVERY version=2 state=%ls previous_state=%ls",
+            "trend=%ls action=%ls checkpoint=%lu previous_checkpoint=%lu",
+            "wait_hint_ms=%lu observation_ms=%lu",
             'L"observe_or_review"',
             'L"manual_review"',
             'return L"unknown";',
         ):
             self.assertIn(marker, probe)
+        self.assertEqual(
+            probe.count("QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,"), 2
+        )
         for forbidden in ("ControlService(", "StartServiceW(", "DeleteService(",
-                          "CreateServiceW(", "ChangeServiceConfigW(", "Sleep("):
+                          "CreateServiceW(", "ChangeServiceConfigW("):
             self.assertNotIn(forbidden, probe)
         dispatch = header[header.index("inline DWORD RunCommand("):
                           header.index("inline const wchar_t* CognitivaServiceOperationLabel(")]
