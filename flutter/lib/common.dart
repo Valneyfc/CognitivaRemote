@@ -3646,12 +3646,10 @@ Future<bool> setServerConfig(
   config.relayServer = removeEndSlash(config.relayServer.trim());
   config.apiServer = removeEndSlash(config.apiServer.trim());
   config.key = config.key.trim();
-  if (controllers != null) {
-    controllers[0].text = config.idServer;
-    controllers[1].text = config.relayServer;
-    controllers[2].text = config.apiServer;
-    controllers[3].text = config.key;
-  }
+  // Validate before updating form fields. A rejected import must not leave
+  // the UI showing settings which were never saved.
+  if (controllers != null && controllers.length < 4) return false;
+  if (errMsgs != null && errMsgs.length < 3) return false;
   // id
   if (config.idServer.isNotEmpty && errMsgs != null) {
     errMsgs[0].value = translate(await bind.mainTestIfValidServer(
@@ -3685,6 +3683,12 @@ Future<bool> setServerConfig(
       }
       return false;
     }
+  }
+  if (controllers != null) {
+    controllers[0].text = config.idServer;
+    controllers[1].text = config.relayServer;
+    controllers[2].text = config.apiServer;
+    controllers[3].text = config.key;
   }
   final oldApiServer = await bind.mainGetApiServer();
 
