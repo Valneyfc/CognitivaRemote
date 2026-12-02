@@ -83,6 +83,39 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertIn("return verified;", header)
         self.assertIn("IsCognitivaRunner());", header)
 
+    def test_uninstall_verifies_service_before_stop_and_delete(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("inline DWORD RemoveService(")
+        end = header.index("inline DWORD InstallService(", start)
+        removal = header[start:end]
+        self.assertIn("SERVICE_QUERY_CONFIG", removal)
+        verify_at = removal.index("VerifyExistingServiceBinaryPath(")
+        stop_at = removal.index("StopService(service.get())")
+        delete_at = removal.index("DeleteService(service.get())")
+        self.assertLess(verify_at, stop_at)
+        self.assertLess(stop_at, delete_at)
+        self.assertIn("if (verify_existing)", removal)
+        self.assertIn("return stopped;", removal)
+        self.assertIn("kBrandedRemoveArgumentCount = 5", header)
+        self.assertIn("IsCognitivaRunner() ? args[4] : nullptr", header)
+
+    def test_cognitiva_uninstall_uses_explicit_binary_and_no_legacy_sc_fallback(self):
+        windows = (ROOT / "src/platform/windows.rs").read_text(
+            encoding="utf-8"
+        )
+        start = windows.index("fn service_control_command(")
+        end = windows.index("fn get_import_config(", start)
+        command = windows[start:end]
+        self.assertIn('operation == "remove"', command)
+        self.assertIn('app_name == "CognitivaRemote"', command)
+        self.assertIn('format!(" \\"{exe}\\"")', command)
+        self.assertIn(
+            "Cannot control Cognitiva service from a different executable", command
+        )
+        self.assertIn("return Ok(legacy);", command)
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
