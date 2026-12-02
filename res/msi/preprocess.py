@@ -19,7 +19,7 @@ g_build_date = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 
 # Replace the following links with your own in the custom arp properties.
 # https://learn.microsoft.com/en-us/windows/win32/msi/property-reference
-g_arpsystemcomponent = {
+BASE_ARP_PROPERTIES = {
     "Comments": {
         "msi": "ARPCOMMENTS",
         "t": "string",
@@ -39,6 +39,11 @@ g_arpsystemcomponent = {
     },
 }
 
+g_arpsystemcomponent = {
+    name: value.copy() for name, value in BASE_ARP_PROPERTIES.items()
+}
+
+
 COGNITIVA_ARP_LINKS = {
     "Contact": "https://suporte.cognitivasoftware.com.br",
     "HelpLink": "https://suporte.cognitivasoftware.com.br",
@@ -53,7 +58,7 @@ def default_arp_properties(app_name):
     the upstream project's repository, or a replacement for the AGPL license.
     Callers may override values using the existing --custom-arp option.
     """
-    properties = {name: value.copy() for name, value in g_arpsystemcomponent.items()}
+    properties = {name: value.copy() for name, value in BASE_ARP_PROPERTIES.items()}
     if app_name == "CognitivaRemote":
         for name, url in COGNITIVA_ARP_LINKS.items():
             properties[name]["v"] = url
