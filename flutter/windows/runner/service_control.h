@@ -587,6 +587,31 @@ inline DWORD CognitivaServiceFailure(const wchar_t* stage, DWORD error) {
   return error;
 }
 
+// Confirm that the service reached RUNNING after SCM accepted StartService.
+// A bounded read-only query is used only by the Cognitiva build. Success of
+// StartService alone does not prove that the service remains operational.
+inline DWORD VerifyCognitivaServiceRunning(SC_HANDLE service) {
+  const ULONGLONG started = GetTickCount64();
+  while (true) {
+    SERVICE_STATUS_PROCESS state{};
+    DWORD bytes_needed = 0;
+    if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
+                              reinterpret_cast<BYTE*>(&state), sizeof(state),
+                              &bytes_needed)) {
+      return GetLastError();
+    }
+    if (state.dwCurrentState == SERVICE_RUNNING) return ERROR_SUCCESS;
+    if (state.dwCurrentState != SERVICE_START_PENDING &&
+        state.dwCurrentState != SERVICE_CONTINUE_PENDING) {
+      return ERROR_SERVICE_NOT_ACTIVE;
+    }
+    if (GetTickCount64() - started >= kStopTimeoutMilliseconds) {
+      return ERROR_TIMEOUT;
+    }
+    Sleep(kPollIntervalMilliseconds);
+  }
+}
+
 inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executable,
                            bool verify_existing) {
   if (verify_existing && (!expected_executable || !*expected_executable ||
@@ -641,10 +666,18 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
     if (verified != ERROR_SUCCESS)
       return CognitivaServiceFailure(L"remove.before_delete", verified);
   }
+  if (verify_existing) {
+    // StopService waits for SERVICE_STOPPED, not for service deletion.
+    CognitivaServicePartial(L"stopped_confirmed", ERROR_SUCCESS);
+  }
   if (DeleteService(service.get())) {
+    if (verify_existing)
+      CognitivaServicePartial(L"delete_requested", ERROR_SUCCESS);
     return ERROR_SUCCESS;
   }
   const DWORD error = GetLastError();
+  if (verify_existing && error == ERROR_SERVICE_MARKED_FOR_DELETE)
+    CognitivaServicePartial(L"delete_pending", error);
   return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS :
       (verify_existing ? CognitivaServiceFailure(L"remove.delete", error) : error);
 }
@@ -696,7 +729,7 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   ServiceHandle service(
       CreateServiceW(manager.get(), name, display_name.c_str(),
                      SERVICE_START | DELETE |
-                         (verify_existing ? SERVICE_QUERY_CONFIG | READ_CONTROL : 0),
+                         (verify_existing ? SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG | READ_CONTROL : 0),
                      SERVICE_WIN32_OWN_PROCESS,
                      SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
                      binary_path.c_str(), nullptr,
@@ -707,7 +740,7 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   // account, as the previous create-then-start script did.
   if (!service && GetLastError() == ERROR_SERVICE_EXISTS) {
     service.reset(OpenServiceW(manager.get(), name,
-                              SERVICE_START | (verify_existing ? SERVICE_QUERY_CONFIG | READ_CONTROL : 0)));
+                              SERVICE_START | (verify_existing ? SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG | READ_CONTROL : 0)));
     if (!service) {
       const DWORD error = GetLastError();
       return verify_existing ? CognitivaServiceFailure(L"install.reuse_open", error) : error;
@@ -736,9 +769,20 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
     }
   }
   if (StartServiceW(service.get(), 0, nullptr)) {
-    return ERROR_SUCCESS;
+    if (!verify_existing) return ERROR_SUCCESS;
+    const DWORD observed = VerifyCognitivaServiceRunning(service.get());
+    if (observed == ERROR_SUCCESS) return ERROR_SUCCESS;
+    // The service might be running or in transition: do not auto-delete.
+    CognitivaServicePartial(L"start_unconfirmed", observed);
+    return CognitivaServiceFailure(L"install.start_observation", observed);
   }
   const DWORD error = GetLastError();
+  if (verify_existing && error == ERROR_SERVICE_ALREADY_RUNNING) {
+    const DWORD observed = VerifyCognitivaServiceRunning(service.get());
+    if (observed == ERROR_SUCCESS) return ERROR_SUCCESS;
+    CognitivaServicePartial(L"existing_run_unconfirmed", observed);
+    return CognitivaServiceFailure(L"install.existing_observation", observed);
+  }
   // Only manual Start Service restores stop-service=Y on failure. Other
   // installation paths retain the registration for a later startup attempt.
   if (rollback_on_failure && created && error != ERROR_SERVICE_ALREADY_RUNNING) {
