@@ -229,6 +229,26 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva failed EXE update cannot safely retain its verified original service")
 
+    # Persist a previously verified baseline before setting UpdatePending.
+    # Retries of an interrupted transaction must preserve the old reference;
+    # diagnostics are read-only and never silently restart or delete files.
+    inspect_start = windows.find("fn inspect_cognitiva_pending_update()")
+    inspect_end = windows.find("pub fn bootstrap() -> bool {", inspect_start)
+    inspect_body = windows[inspect_start:inspect_end] if inspect_end > inspect_start >= 0 else ""
+    if not (
+        'UpdatePreviousManifestSha256' in update_body
+        and 'previous_baseline_digest.as_ref()' in update_body
+        and 'get_reg_of(&subkey, "UpdatePending").is_empty()' in update_body
+        and 'reg add {subkey} /f /v UpdatePending /t REG_SZ /d 1 || exit /b 26' in update_body
+        and update_body.find('let baseline_record = if let Some(digest)')
+            < update_body.find('reg add {subkey} /f /v UpdatePending /t REG_SZ /d 1 || exit /b 26')
+        and 'UpdatePreviousManifestSha256 /f > nul 2>&1' in update_body
+        and 'get_reg_of(&subkey, "UpdatePreviousManifestSha256")' in inspect_body
+        and 'ownership_manifest::verified_installed_baseline_digest(' in inspect_body
+        and 'operator verification is required before resuming services' in inspect_body
+    ):
+        problems.append("Cognitiva interrupted update lacks persistent verified baseline diagnostics")
+
     # The EXE updater must stage a NEW manifest, copy it after payload files
     # and only then write version metadata. MSI upgrades remain a separate path.
     update_start = windows.find("pub fn update_me(debug: bool) -> ResultType<()> {")
