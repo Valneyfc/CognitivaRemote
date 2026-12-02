@@ -436,3 +436,13 @@ A atualização Cognitiva já registrava `UpdatePending=1`, copiava o manifesto 
 O preflight estático passa a exigir essa sequência. Não há rollback transacional: arquivos já copiados podem permanecer parcialmente alterados e exigirão uma nova atualização verificada ou procedimento de recuperação manual. Além disso, continua pendente uma mitigação baseada em handles contra substituições concorrentes de diretórios e arquivos (TOCTOU). Não foram executados compilação, testes Windows nem homologação nesta etapa.
 
 - 2026-12-01: reinício do serviço e recuperação de sessões Cognitiva condicionados à conferência SHA-256, gravação de metadados e conclusão do marcador de atualização.
+
+## Windows EXE: diagnóstico não destrutivo de cópias interrompidas
+
+O módulo `src/platform/windows/ownership_manifest.rs` recebeu `diagnose_partial_update()` e o resumo `RecoveryDiagnosis`. Quando o marcador de Registro próprio `UpdatePending=1` está presente e a verificação completa de integridade encontra uma divergência, a rotina de inicialização `inspect_cognitiva_pending_update()` realiza uma inspeção adicional **somente de leitura** do manifesto instalado e de seus arquivos.
+
+O diagnóstico apresenta apenas totais de arquivos esperados, verificados, ausentes, divergentes (tipo, tamanho ou SHA-256) e ilegíveis por permissão. São exigidos esquema e identidade do manifesto, caminhos relativos seguros e únicos, limites de 100 mil arquivos e 20 GiB e rejeição de pontos de nova análise nos caminhos. Manifestos ausentes, malformados ou entradas redirecionadas interrompem a análise; o log informa que o diagnóstico foi recusado. Não são apagados arquivos nem modificado o Registro, serviço ou estado do atualizador.
+
+**Recuperação:** a ferramenta já permite uma nova tentativa de atualização com pacote verificado mantendo `UpdatePending=1`; a inspeção fornece subsídios para identificar cópia parcial, mas **não implementa restauração automática ou rollback**. O manifesto de origem não prova propriedade de arquivos residuais, e verificações por caminho não impedem corridas de substituição (TOCTOU). Os logs não equivalem a homologação. Compilação, testes e homologação continuam pendentes.
+
+- 2026-12-01: diagnóstico limitado e somente de leitura de conteúdo parcial, acionado na inicialização de atualizações incompletas.
