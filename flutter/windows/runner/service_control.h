@@ -656,7 +656,7 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
 // All state names are fixed literals supplied by the runner.
 inline void CognitivaServicePartial(const wchar_t* state, DWORD error) {
   std::fwprintf(stderr,
-                L"COGNITIVA_PARTIAL version=1 state=%ls windows_error=%lu\\n",
+                L"COGNITIVA_PARTIAL version=1 state=%ls windows_error=%lu\n",
                 state, error);
 }
 
