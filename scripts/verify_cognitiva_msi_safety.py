@@ -819,7 +819,7 @@ def blockers(root: Path) -> list[str]:
     diagnostic_end = service_control.find("inline DWORD RemoveService(", diagnostic_start)
     diagnostic = service_control[diagnostic_start:diagnostic_end] if diagnostic_start >= 0 and diagnostic_end > diagnostic_start else ""
     if not (
-        "COGNITIVA_SERVICE stage=%ls windows_error=%lu" in diagnostic
+        "COGNITIVA_SERVICE stage=%ls category=%ls windows_error=%lu" in diagnostic
         and "if (error != ERROR_SUCCESS)" in diagnostic
         and not any(forbidden in diagnostic for forbidden in (
             "GetCommandLineW(", "expected_executable", "binary_path",
@@ -836,6 +836,32 @@ def blockers(root: Path) -> list[str]:
         ))
     ):
         problems.append("Cognitiva service diagnostic stages missing or unsafe")
+
+    # Classification is advisory only. Transient Windows errors are distinct
+    # from authorization denials and ambiguous failures; neither automatic
+    # retry nor service mutation is allowed in the logger/classifier.
+    if not all(marker in diagnostic for marker in (
+        "enum class CognitivaServiceFailureClass",
+        "inline CognitivaServiceFailureClass ClassifyCognitivaServiceError(",
+        "ERROR_ACCESS_DENIED",
+        "ERROR_PRIVILEGE_NOT_HELD",
+        "ERROR_RETRY",
+        "ERROR_TIMEOUT",
+        "ERROR_SERVICE_REQUEST_TIMEOUT",
+        "ERROR_SERVICE_DATABASE_LOCKED",
+        "ERROR_SHARING_VIOLATION",
+        'std::wcscmp(stage, L"install.rollback") == 0',
+        'std::wcscmp(stage, L"install.created_verify") == 0',
+        "return CognitivaServiceFailureClass::kAdministrative;",
+        'return L"recoverable";',
+        'return L"authorization";',
+        'return L"administrative";',
+        "ClassifyCognitivaServiceError(stage, error)",
+    )) or any(marker in diagnostic for marker in (
+        "Sleep(", "StartServiceW(", "DeleteService(", "CreateServiceW(",
+        "ControlService(", "GetCommandLineW(",
+    )):
+        problems.append("Cognitiva service error categories are missing or unsafe")
 
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
