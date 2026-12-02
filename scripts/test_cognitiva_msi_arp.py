@@ -145,6 +145,26 @@ class CognitivaMsiArpTest(unittest.TestCase):
                 self.assertIn(phase, schedule.group(0))
                 self.assertIn('Condition="0"', schedule.group(0))
 
+    def test_static_preflight_cannot_authorize_msi_generation(self):
+        root = Path(__file__).resolve().parents[1]
+        safety = (root / "scripts/verify_cognitiva_msi_safety.py").read_text(
+            encoding="utf-8"
+        )
+        processor = PREPROCESS_PATH.read_text(encoding="utf-8")
+        self.assertIn(
+            "MSI packaging BLOCKED: source checks passed", safety
+        )
+        self.assertIn(
+            "source checks passed, but Windows build, signature and coexistence homologation are not approved",
+            safety,
+        )
+        self.assertIn("    return 1\n\n\nif __name__", safety)
+        self.assertIn(
+            'if normalized_product == "cognitivaremote":', processor
+        )
+        self.assertIn('if result.returncode != 0:', processor)
+        self.assertIn('sys.exit(1)', processor)
+
     def test_unrelated_custom_clients_keep_upstream_defaults(self):
         custom = preprocess.default_arp_properties("OtherCustomClient")
         self.assertEqual(
