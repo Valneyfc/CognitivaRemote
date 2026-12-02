@@ -85,6 +85,45 @@ inline DWORD VerifyExistingServiceBinaryPath(SC_HANDLE service,
   return ERROR_SUCCESS;
 }
 
+inline bool IsCognitivaExecutablePath(const wchar_t* path) {
+  if (!path || !*path) {
+    return false;
+  }
+  const wchar_t* slash = std::wcsrchr(path, L'\\');
+  const wchar_t* base = slash ? slash + 1 : path;
+  return _wcsicmp(base, L"CognitivaRemote.exe") == 0;
+}
+
+// Read-only MSI preflight. This is deliberately separate from StartService
+// and DeleteService and must never be treated as proof of file ownership.
+// On a clean install, an absent Cognitiva service is expected; on removal,
+// absence does not establish ownership of an installed product.
+inline DWORD InspectCognitivaService(const wchar_t* name,
+                                    const wchar_t* expected_executable,
+                                    bool allow_absent) {
+  if (!expected_executable || !*expected_executable ||
+      wcschr(expected_executable, L'"') ||
+      !IsCognitivaExecutablePath(expected_executable)) {
+    return ERROR_INVALID_PARAMETER;
+  }
+  const std::wstring expected =
+      L"\"" + std::wstring(expected_executable) + L"\" --service";
+  ServiceHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT),
+                        CloseServiceHandle);
+  if (!manager) {
+    return GetLastError();
+  }
+  ServiceHandle service(
+      OpenServiceW(manager.get(), name, SERVICE_QUERY_CONFIG),
+      CloseServiceHandle);
+  if (!service) {
+    const DWORD error = GetLastError();
+    return allow_absent && error == ERROR_SERVICE_DOES_NOT_EXIST
+               ? ERROR_SUCCESS : error;
+  }
+  return VerifyExistingServiceBinaryPath(service.get(), expected);
+}
+
 inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executable,
                            bool verify_existing) {
   if (verify_existing && (!expected_executable || !*expected_executable ||
@@ -202,15 +241,6 @@ inline bool IsCognitivaRunner() {
 #endif
 }
 
-inline bool IsCognitivaExecutablePath(const wchar_t* path) {
-  if (!path || !*path) {
-    return false;
-  }
-  const wchar_t* slash = std::wcsrchr(path, L'\\');
-  const wchar_t* base = slash ? slash + 1 : path;
-  return _wcsicmp(base, L"CognitivaRemote.exe") == 0;
-}
-
 inline DWORD RunCommand(int count, wchar_t** args) {
   constexpr int kRemoveArgumentCount = 4;
   constexpr int kBrandedRemoveArgumentCount = 5;
@@ -233,6 +263,14 @@ inline DWORD RunCommand(int count, wchar_t** args) {
     }
   }
   const std::wstring_view operation(args[2]);
+  if (IsCognitivaRunner() && count == kInstallArgumentCount &&
+      (operation == L"inspect-for-install" ||
+       operation == L"inspect-for-removal")) {
+    // No writes: MSI may use this for a future preflight, never as a
+    // substitute for the full install/uninstall ownership checks.
+    return InspectCognitivaService(
+        args[3], args[4], operation == L"inspect-for-install");
+  }
   const bool rollback_on_failure = operation == L"create-service-with-rollback";
   if ((operation == L"create-service" || rollback_on_failure) &&
       count == kInstallArgumentCount) {
