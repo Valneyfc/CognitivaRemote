@@ -116,6 +116,24 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         )
         self.assertIn("return Ok(legacy);", command)
 
+    def test_msi_service_preflight_is_read_only_and_product_scoped(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("inline DWORD InspectCognitivaService(")
+        end = header.index("inline DWORD RemoveService(", start)
+        inspect = header[start:end]
+        self.assertIn("SERVICE_QUERY_CONFIG", inspect)
+        self.assertIn("VerifyExistingServiceBinaryPath(service.get(), expected)", inspect)
+        self.assertIn("allow_absent && error == ERROR_SERVICE_DOES_NOT_EXIST", inspect)
+        for forbidden in ("StartServiceW(", "StopService(", "DeleteService(", "CreateServiceW("):
+            self.assertNotIn(forbidden, inspect)
+        dispatch = header[header.index("inline DWORD RunCommand("):]
+        self.assertIn('operation == L"inspect-for-install"', dispatch)
+        self.assertIn('operation == L"inspect-for-removal"', dispatch)
+        self.assertIn("IsCognitivaRunner() && count == kInstallArgumentCount", dispatch)
+        self.assertIn('operation == L"inspect-for-install");', dispatch)
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
