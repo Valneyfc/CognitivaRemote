@@ -40,8 +40,21 @@ apply_standard_settings(${BINARY_NAME})
 # restricting privileged Windows service management commands.
 if(DEFINED ENV{COGNITIVA_REMOTE_BUILD} AND "$ENV{COGNITIVA_REMOTE_BUILD}" STREQUAL "1")
   target_compile_definitions(${BINARY_NAME} PRIVATE COGNITIVA_REMOTE_DISTRIBUTION=1)
-  # Authenticode policy validation is only linked for the Cognitiva profile.
-  target_link_libraries(${BINARY_NAME} PRIVATE wintrust)
+  # Authenticode and SHA-256 signer-certificate validation are opt-in.
+  target_link_libraries(${BINARY_NAME} PRIVATE wintrust crypt32)
+  # No certificate identity is invented. With neither pin, the runtime check
+  # always denies service inspection. An approved SHA-256 pin is not a secret.
+  foreach(SIGNER_SLOT PRIMARY NEXT)
+    set(SIGNER_PIN "$ENV{COGNITIVA_SIGNER_SHA256_${SIGNER_SLOT}}")
+    if(NOT SIGNER_PIN STREQUAL "")
+      string(LENGTH "${SIGNER_PIN}" PIN_LENGTH)
+      if(NOT PIN_LENGTH EQUAL 64 OR NOT SIGNER_PIN MATCHES "^[0-9A-Fa-f]+$")
+        message(FATAL_ERROR "Invalid Cognitiva signer SHA-256 certificate pin for ${SIGNER_SLOT}")
+      endif()
+      target_compile_definitions(${BINARY_NAME} PRIVATE
+        "COGNITIVA_SIGNER_SHA256_${SIGNER_SLOT}=\\\"${SIGNER_PIN}\\\"")
+    endif()
+  endforeach()
 endif()
 
 # Add preprocessor definitions for the build version.
