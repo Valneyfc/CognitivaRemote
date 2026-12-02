@@ -530,6 +530,15 @@ inline DWORD InspectCognitivaService(const wchar_t* name,
   return VerifyStableCognitivaServiceSecurity(service.get());
 }
 
+// Fixed stage identifiers only: never log executable paths, account names,
+// command arguments, certificate data or authentication material.
+inline DWORD CognitivaServiceFailure(const wchar_t* stage, DWORD error) {
+  if (error != ERROR_SUCCESS) {
+    std::fwprintf(stderr, L"COGNITIVA_SERVICE stage=%ls windows_error=%lu\n", stage, error);
+  }
+  return error;
+}
+
 inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executable,
                            bool verify_existing) {
   if (verify_existing && (!expected_executable || !*expected_executable ||
@@ -540,7 +549,7 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
   if (verify_existing) {
     const DWORD trusted = PrepareCognitivaServiceMutation(
         expected_executable, verified_file);
-    if (trusted != ERROR_SUCCESS) return trusted;
+    if (trusted != ERROR_SUCCESS) return CognitivaServiceFailure(L"remove.preflight", trusted);
   }
   const std::wstring expected_binary_path = verify_existing
       ? L"\"" + std::wstring(expected_executable) + L"\" --service"
@@ -548,7 +557,8 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
   ServiceHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT),
                         CloseServiceHandle);
   if (!manager) {
-    return GetLastError();
+    const DWORD error = GetLastError();
+    return verify_existing ? CognitivaServiceFailure(L"remove.scm_open", error) : error;
   }
   ServiceHandle service(
       OpenServiceW(manager.get(), name,
@@ -557,13 +567,14 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
       CloseServiceHandle);
   if (!service) {
     const DWORD error = GetLastError();
-    return error == ERROR_SERVICE_DOES_NOT_EXIST ? ERROR_SUCCESS : error;
+    return error == ERROR_SERVICE_DOES_NOT_EXIST ? ERROR_SUCCESS :
+        (verify_existing ? CognitivaServiceFailure(L"remove.service_open", error) : error);
   }
   if (verify_existing) {
     const DWORD verified = VerifyCognitivaMutableService(
         service.get(), expected_binary_path);
     if (verified != ERROR_SUCCESS) {
-      return verified;
+      return CognitivaServiceFailure(L"remove.before_stop", verified);
     }
   }
   const DWORD stopped = StopService(service.get());
@@ -571,7 +582,7 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
     // Never delete a Cognitiva service with an unresolved stop failure.
     // The upstream RustDesk code retains its existing best-effort policy.
     if (verify_existing) {
-      return stopped;
+      return CognitivaServiceFailure(L"remove.stop", stopped);
     }
     std::fwprintf(stderr,
                   L"Service did not stop cleanly: Windows error %lu\n", stopped);
@@ -579,13 +590,15 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
   if (verify_existing) {
     const DWORD verified = VerifyCognitivaMutableService(
         service.get(), expected_binary_path);
-    if (verified != ERROR_SUCCESS) return verified;
+    if (verified != ERROR_SUCCESS)
+      return CognitivaServiceFailure(L"remove.before_delete", verified);
   }
   if (DeleteService(service.get())) {
     return ERROR_SUCCESS;
   }
   const DWORD error = GetLastError();
-  return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS : error;
+  return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS :
+      (verify_existing ? CognitivaServiceFailure(L"remove.delete", error) : error);
 }
 
 // Never roll back a service that merely had the same name. Even for a new
@@ -607,7 +620,7 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   FileHandle verified_file(nullptr, CloseHandle);
   if (verify_existing) {
     const DWORD trusted = PrepareCognitivaServiceMutation(executable, verified_file);
-    if (trusted != ERROR_SUCCESS) return trusted;
+    if (trusted != ERROR_SUCCESS) return CognitivaServiceFailure(L"install.preflight", trusted);
   }
   const std::wstring binary_path =
       L"\"" + std::wstring(executable) + L"\" --service";
@@ -617,7 +630,8 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
                      SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE),
       CloseServiceHandle);
   if (!manager) {
-    return GetLastError();
+    const DWORD error = GetLastError();
+    return verify_existing ? CognitivaServiceFailure(L"install.scm_open", error) : error;
   }
   ServiceHandle service(
       CreateServiceW(manager.get(), name, display_name.c_str(),
@@ -635,17 +649,19 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
     service.reset(OpenServiceW(manager.get(), name,
                               SERVICE_START | (verify_existing ? SERVICE_QUERY_CONFIG | READ_CONTROL : 0)));
     if (!service) {
-      return GetLastError();
+      const DWORD error = GetLastError();
+      return verify_existing ? CognitivaServiceFailure(L"install.reuse_open", error) : error;
     }
     if (verify_existing) {
       const DWORD verified = VerifyCognitivaMutableService(service.get(), binary_path);
       if (verified != ERROR_SUCCESS) {
-        return verified;
+        return CognitivaServiceFailure(L"install.reuse_verify", verified);
       }
     }
   }
   if (!service) {
-    return GetLastError();
+    const DWORD error = GetLastError();
+    return verify_existing ? CognitivaServiceFailure(L"install.create", error) : error;
   }
   if (verify_existing && created) {
     const DWORD verified = VerifyCognitivaMutableService(service.get(), binary_path);
@@ -655,7 +671,7 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
       std::fwprintf(stderr,
                     L"Cognitiva service verification failed (%lu); left intact\n",
                     verified);
-      return verified;
+      return CognitivaServiceFailure(L"install.created_verify", verified);
     }
   }
   if (StartServiceW(service.get(), 0, nullptr)) {
@@ -669,9 +685,7 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
       const DWORD rollback_error = RollbackCreatedCognitivaService(
           service.get(), binary_path);
       if (rollback_error != ERROR_SUCCESS) {
-        std::fwprintf(stderr,
-                      L"Cognitiva service rollback refused or failed: %lu\n",
-                      rollback_error);
+        CognitivaServiceFailure(L"install.rollback", rollback_error);
       }
     } else if (!DeleteService(service.get())) {
       // Keep the original RustDesk rollback behavior unchanged.
@@ -681,7 +695,8 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
                     rollback_error);
     }
   }
-  return error == ERROR_SERVICE_ALREADY_RUNNING ? ERROR_SUCCESS : error;
+  return error == ERROR_SERVICE_ALREADY_RUNNING ? ERROR_SUCCESS :
+      (verify_existing ? CognitivaServiceFailure(L"install.start", error) : error);
 }
 
 // This guard runs before librustdesk.dll is loaded. An opt-in Cognitiva
