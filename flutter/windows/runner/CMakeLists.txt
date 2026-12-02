@@ -44,6 +44,10 @@ if(DEFINED ENV{COGNITIVA_REMOTE_BUILD} AND "$ENV{COGNITIVA_REMOTE_BUILD}" STREQU
   target_link_libraries(${BINARY_NAME} PRIVATE wintrust crypt32)
   # No certificate identity is invented. With neither pin, the runtime check
   # always denies service inspection. An approved SHA-256 pin is not a secret.
+  if(NOT "$ENV{COGNITIVA_SIGNER_SHA256_NEXT}" STREQUAL "" AND
+     "$ENV{COGNITIVA_SIGNER_SHA256_PRIMARY}" STREQUAL "")
+    message(FATAL_ERROR "Cognitiva signer rotation requires an approved primary pin")
+  endif()
   foreach(SIGNER_SLOT PRIMARY NEXT)
     set(SIGNER_PIN "$ENV{COGNITIVA_SIGNER_SHA256_${SIGNER_SLOT}}")
     if(NOT SIGNER_PIN STREQUAL "")
@@ -52,7 +56,7 @@ if(DEFINED ENV{COGNITIVA_REMOTE_BUILD} AND "$ENV{COGNITIVA_REMOTE_BUILD}" STREQU
         message(FATAL_ERROR "Invalid Cognitiva signer SHA-256 certificate pin for ${SIGNER_SLOT}")
       endif()
       target_compile_definitions(${BINARY_NAME} PRIVATE
-        "COGNITIVA_SIGNER_SHA256_${SIGNER_SLOT}=\\\"${SIGNER_PIN}\\\"")
+        "COGNITIVA_SIGNER_SHA256_${SIGNER_SLOT}=\"${SIGNER_PIN}\"")
     endif()
   endforeach()
 endif()
