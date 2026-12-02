@@ -139,6 +139,7 @@ inline DWORD ReadCognitivaServiceSnapshot(SC_HANDLE service,
   if (configuration->lpDependencies) {
     const wchar_t* entry = configuration->lpDependencies;
     // Dependencies are a double-NUL-terminated MULTI_SZ.
+    const auto* data_start = reinterpret_cast<const BYTE*>(configuration);
     const auto* data_end = data_start + storage.size() * sizeof(QUERY_SERVICE_CONFIGW);
     while (reinterpret_cast<const BYTE*>(entry) + sizeof(wchar_t) <= data_end &&
            *entry != L'\0') {
