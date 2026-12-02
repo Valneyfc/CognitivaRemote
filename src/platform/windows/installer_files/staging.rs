@@ -33,6 +33,7 @@ const STAGING_DIRECTORY_SDDL: PCWSTR = w!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200
 pub(super) struct StagingDirectory {
     path: PathBuf,
     guard: Owned<HANDLE>,
+    persistent: bool,
 }
 
 impl StagingDirectory {
@@ -74,16 +75,27 @@ impl StagingDirectory {
         Ok(Self {
             path: path.to_owned(),
             guard: unsafe { Owned::new(handle) },
+            persistent: false,
         })
     }
 
     pub(super) fn path(&self) -> &Path {
         &self.path
     }
+
+    // Durable recovery snapshots must remain after the updater exits.
+    // The guarded handle is still closed normally; only its deletion action
+    // is suppressed. Only call after every protected file has been verified.
+    pub(super) fn persist(&mut self) {
+        self.persistent = true;
+    }
 }
 
 impl Drop for StagingDirectory {
     fn drop(&mut self) {
+        if self.persistent {
+            return;
+        }
         // Delete only the empty directory we created, without reopening a mutable path.
         if let Err(error) = delete_staged_file(*self.guard) {
             log::warn!(
