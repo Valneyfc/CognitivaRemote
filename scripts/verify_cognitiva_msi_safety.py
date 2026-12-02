@@ -916,21 +916,29 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva partial service result or rollback status safety is missing")
 
-    # A start request is not sufficient proof of running state. The branded
-    # runner must observe SERVICE_RUNNING; service removal remains pending
-    # even if DeleteService accepts its request.
-    observer_start = service_control.find("inline DWORD VerifyCognitivaServiceRunning(")
+    # A start request is not enough to prove RUNNING, nor does a stop
+    # request prove STOPPED. The branded SCM wait is read-only and bounded
+    # by a global deadline plus checkpoint/wait-hint stall detection.
+    observer_start = service_control.find("inline DWORD WaitForCognitivaServiceState(")
     observer_end = service_control.find("inline DWORD RemoveService(", observer_start)
     observer = service_control[observer_start:observer_end] if observer_start >= 0 and observer_end > observer_start else ""
     if not (
         "QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO," in observer
-        and "state.dwCurrentState == SERVICE_RUNNING" in observer
-        and "state.dwCurrentState != SERVICE_START_PENDING" in observer
-        and "state.dwCurrentState != SERVICE_CONTINUE_PENDING" in observer
-        and "GetTickCount64() - started >= kStopTimeoutMilliseconds" in observer
-        and not any(item in observer for item in (
-            "CreateServiceW(", "DeleteService(", "StartServiceW(", "ControlService(",
-        ))
+        and "state.dwCurrentState == desired_state" in observer
+        and "state.dwCurrentState != pending_state" in observer
+        and "state.dwCurrentState != alternative_pending_state" in observer
+        and "state.dwCheckPoint != checkpoint" in observer
+        and "state.dwWaitHint" in observer
+        and "now - started >= kStopTimeoutMilliseconds" in observer
+        and "now - progress_at >= stall_limit" in observer
+        and "Sleep(static_cast<DWORD>(remaining < poll ? remaining : poll))" in observer
+        and "inline DWORD VerifyCognitivaServiceRunning(" in observer
+        and "inline DWORD StopCognitivaService(" in observer
+        and "SERVICE_RUNNING" in observer
+        and "SERVICE_STOPPED" in observer
+        and "SERVICE_STOP_PENDING" in observer
+        and not any(item in observer for item in ("CreateServiceW(", "DeleteService(", "ChangeServiceConfigW("))
+        and "StopCognitivaService(service.get()) : StopService(service.get())" in removal
         and 'CognitivaServicePartial(L"stopped_confirmed", ERROR_SUCCESS)' in removal
         and 'CognitivaServicePartial(L"delete_requested", ERROR_SUCCESS)' in removal
         and 'CognitivaServicePartial(L"delete_pending", error)' in removal
@@ -942,7 +950,7 @@ def blockers(root: Path) -> list[str]:
         and 'CognitivaServiceFailure(L"install.existing_observation", observed)' in installation
         and 'L"delete_completed"' not in removal
     ):
-        problems.append("Cognitiva service state observation or pending deletion guard missing")
+        problems.append("Cognitiva bounded SCM observation or pending deletion guard missing")
 
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
