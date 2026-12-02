@@ -66,7 +66,7 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertIn('if (_wcsicmp(args[3], L"CognitivaRemote") != 0)', header)
         self.assertIn('IsCognitivaExecutablePath(args[4])', header)
         self.assertNotIn(
-            "#if defined(COGNITIVA_REMOTE_DISTRIBUTION)\\n  return true;",
+            "#if defined(COGNITIVA_REMOTE_DISTRIBUTION)\n  return true;",
             header,
         )
 
