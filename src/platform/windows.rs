@@ -4083,6 +4083,15 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
         "".to_owned()
     };
 
+    // Keep the upstream restart in the first handoff. Cognitiva must not
+    // restart a partially replaced installation before digest verification.
+    let (early_service_restart, deferred_service_restart) =
+        if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+            (String::new(), restore_service_cmd)
+        } else {
+            (restore_service_cmd, String::new())
+        };
+
     // No need to check the install option here, `is_rd_printer_installed` rarely fails.
     let is_printer_installed = remote_printer::is_rd_printer_installed(&app_name).unwrap_or(false);
     // Do nothing if the printer is not installed or failed to query if the printer is installed.
@@ -4173,7 +4182,7 @@ taskkill /F /IM {app_name}.exe{filter}
 {copy_update_manifest}
 {early_registry_update}
 {remove_meta_toml}
-{restore_service_cmd}
+{early_service_restart}
 {uninstall_printer_cmd}
 {install_printer_cmd}
 {sleep}
@@ -4183,13 +4192,23 @@ taskkill /F /IM {app_name}.exe{filter}
         copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
         rename_exe = rename_exe_cmd(&src_exe, &path)?,
         copy_update_manifest = copy_update_manifest,
+        early_service_restart = early_service_restart,
         remove_meta_toml = remove_meta_toml_cmd(is_msi.unwrap_or(true), &path),
         sleep = if debug { "timeout 300" } else { "" },
     );
 
+    // For Cognitiva, do not relaunch windows on failure or an interrupted
+    // registry handoff. Upstream restores sessions as before.
+    let cognitiva_update = cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote";
+    let update_committed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let restore_when_committed = Arc::clone(&update_committed);
     let _restore_session_guard = crate::common::SimpleCallOnReturn {
         b: true,
         f: Box::new(move || {
+            if cognitiva_update && !restore_when_committed.load(Ordering::SeqCst) {
+                log::warn!("Cognitiva Remote update incomplete; UI processes will not be relaunched");
+                return;
+            }
             let is_root = is_root();
             if tray_sessions.is_empty() {
                 log::info!("No tray process found.");
@@ -4285,12 +4304,20 @@ taskkill /F /IM {app_name}.exe{filter}
             .join("\r\n");
         // Do not mark the update as completed until every metadata write
         // succeeded; failure to clear UpdatePending also remains an error.
+        // Restart the service only after verification and checked version
+        // metadata. If restart fails, keep UpdatePending=1 for recovery.
+        let restart = if deferred_service_restart.is_empty() {
+            String::new()
+        } else {
+            format!("{deferred_service_restart} || exit /b 28")
+        };
         let checked_registry_commands = format!(
-            "{checked_registry_commands}\r\nreg delete {subkey} /v UpdatePending /f || exit /b 27"
+            "{checked_registry_commands}\r\n{restart}\r\nreg delete {subkey} /v UpdatePending /f || exit /b 27"
         );
         run_cmds(checked_registry_commands, debug, "update_registry")?;
     }
 
+    update_committed.store(true, Ordering::SeqCst);
     std::thread::sleep(std::time::Duration::from_millis(2000));
     log::info!("Update completed.");
 
