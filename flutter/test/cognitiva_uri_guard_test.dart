@@ -54,6 +54,20 @@ void main() {
       }
     });
 
+    test('rejects alternate query encodings and trailing separators', () {
+      for (final link in [
+        'cognitivaremote://connect/123456@support.example.invalid?%6Bey=PUBLIC_KEY',
+        'cognitivaremote://connect/123456@support.example.invalid?key=PUBLIC_KEY&',
+        'cognitivaremote://connect/123456@support.example.invalid?key=PUBLIC_KEY&&',
+        'cognitivaremote://connect/123456@support.example.invalid?key=PUBLIC%5fKEY',
+        'cognitivaremote://connect/123456@support.example.invalid?key=PUBLIC_KEY=',
+        'cognitivaremote://connect/123456@support.example.invalid?key=PUBLIC+KEY',
+      ]) {
+        expect(isAllowedCognitivaConnectionUri(Uri.parse(link)), isFalse,
+            reason: link);
+      }
+    });
+
     test('rejects malformed targets and URI fragments', () {
       for (final link in [
         'cognitivaremote://connect/x@support.example.invalid?key=PUBLIC_KEY',
