@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Regression cases for the read-only Cognitiva Windows identity preflight.
+
+Run in the later homologation stage with:
+python3 -m unittest scripts/test_audit_cognitiva_windows_identity.py
+"""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+
+AUDIT_PATH = Path(__file__).resolve().with_name(
+    "audit_cognitiva_windows_identity.py"
+)
+SPEC = importlib.util.spec_from_file_location("cognitiva_identity_audit", AUDIT_PATH)
+assert SPEC is not None and SPEC.loader is not None
+audit = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(audit)
+
+
+class CognitivaWindowsIdentityAuditTest(unittest.TestCase):
+    def test_missing_source_files_fail_closed_without_leaking_local_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            report = audit.scan(Path(temporary))
+        self.assertFalse(report["static_checks_passed"])
+        self.assertFalse(report["release_ready"])
+        self.assertEqual(len(audit.SOURCES), len(report["unavailable_sources"]))
+        self.assertIn("source_unavailable:src/platform/windows.rs", report["blocking"])
+        self.assertNotIn(temporary, str(report))
+
+    def test_only_display_name_does_not_establish_independent_service(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for relative in audit.SOURCES.values():
+                destination = root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text("", encoding="utf-8")
+            (root / audit.SOURCES["cmake"]).write_text(
+                'set(BINARY_NAME "CognitivaRemote")\n', encoding="utf-8"
+            )
+            (root / audit.SOURCES["runner"]).write_text(
+                'L"Cognitiva Remote"\n', encoding="utf-8"
+            )
+            report = audit.scan(root)
+        self.assertTrue(report["checks"]["distinct_executable"])
+        self.assertTrue(report["checks"]["distinct_native_window"])
+        self.assertFalse(report["checks"]["core_service_independent"])
+        self.assertFalse(report["checks"]["msi_service_independent"])
+        self.assertFalse(report["static_checks_passed"])
+        self.assertFalse(report["release_ready"])
+
+    def test_all_textual_source_checks_cannot_certify_distribution(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            markers = {
+                "cmake": 'set(BINARY_NAME "CognitivaRemote") COGNITIVA_REMOTE_BUILD',
+                "runner": 'L"Cognitiva Remote"',
+                "windows": (
+                    'const COGNITIVA_SERVICE_NAME: &str = "CognitivaRemote"\n'
+                    'windows_service::service_dispatcher::start(windows_service_name(),\n'
+                    'service_control_handler::register(windows_service_name(),\n'
+                    'COGNITIVA_REGISTRY_ROOT\n'
+                    'format!("{HKLM_PREFIX}{COGNITIVA_REGISTRY_ROOT}")\n'
+                ),
+                "msi": (
+                    'Value="$(var.COGNITIVA_SERVICE_NAME);\n'
+                    'Property="TryStopDeleteService" Value="$(var.COGNITIVA_SERVICE_NAME)"\n'
+                    'Property="AppName" Value="$(var.COGNITIVA_SERVICE_NAME)"'
+                ),
+                "regs": r'Key="Software\$(var.Product)\InstallState\$(var.Product)"',
+                "preprocess": (
+                    'define COGNITIVA_SERVICE_NAME= COGNITIVA_UPGRADE_CODE '
+                    'verify_cognitiva_msi_safety.py def update_license_file'
+                ),
+                "core": "cognitiva-remote",
+                "updater": (
+                    "Cognitiva Remote updates are disabled "
+                    "verified_update_artifact_from_release_page_url"
+                ),
+                "verification": (
+                    "def blockers(root: Path) "
+                    "Cognitiva Remote MSI packaging BLOCKED"
+                ),
+            }
+            for key, relative in audit.SOURCES.items():
+                destination = root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(markers[key], encoding="utf-8")
+            report = audit.scan(root)
+        self.assertTrue(report["static_checks_passed"])
+        self.assertEqual(report["blocking"], [])
+        self.assertFalse(report["release_ready"])
+        self.assertTrue(report["release_blockers"])
+
+
+if __name__ == "__main__":
+    unittest.main()
