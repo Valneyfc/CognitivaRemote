@@ -534,6 +534,49 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertNotIn("rollback_completed", install)
         self.assertNotIn("rollback_succeeded", install)
 
+    def test_running_state_is_confirmed_and_deletion_is_only_requested(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        begin = header.index("inline DWORD VerifyCognitivaServiceRunning(")
+        end = header.index("inline DWORD RemoveService(", begin)
+        observer = header[begin:end]
+        for marker in (
+            "QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,",
+            "state.dwCurrentState == SERVICE_RUNNING",
+            "state.dwCurrentState != SERVICE_START_PENDING",
+            "state.dwCurrentState != SERVICE_CONTINUE_PENDING",
+            "GetTickCount64() - started >= kStopTimeoutMilliseconds",
+            "return ERROR_TIMEOUT;",
+        ):
+            self.assertIn(marker, observer)
+        for forbidden in ("CreateServiceW(", "DeleteService(", "StartServiceW(",
+                          "ControlService(", "ChangeServiceConfigW("):
+            self.assertNotIn(forbidden, observer)
+
+        removal = header[end:header.index("inline DWORD RollbackCreatedCognitivaService(")]
+        self.assertIn('CognitivaServicePartial(L"stopped_confirmed", ERROR_SUCCESS)', removal)
+        self.assertIn('CognitivaServicePartial(L"delete_requested", ERROR_SUCCESS)', removal)
+        self.assertIn('CognitivaServicePartial(L"delete_pending", error)', removal)
+        self.assertLess(
+            removal.index('CognitivaServicePartial(L"stopped_confirmed"'),
+            removal.index("DeleteService(service.get())"),
+        )
+        self.assertNotIn('L"delete_completed"', removal)
+
+        install = header[header.index("inline DWORD InstallService("):
+                         header.index("// This guard runs before")]
+        self.assertIn("SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG | READ_CONTROL", install)
+        self.assertIn("const DWORD observed = VerifyCognitivaServiceRunning(service.get())", install)
+        self.assertIn('CognitivaServicePartial(L"start_unconfirmed", observed)', install)
+        self.assertIn('CognitivaServicePartial(L"existing_run_unconfirmed", observed)', install)
+        self.assertIn('CognitivaServiceFailure(L"install.start_observation", observed)', install)
+        self.assertIn('CognitivaServiceFailure(L"install.existing_observation", observed)', install)
+        self.assertLess(
+            install.index("const DWORD observed = VerifyCognitivaServiceRunning(service.get())"),
+            install.index('CognitivaServicePartial(L"start_unconfirmed", observed)'),
+        )
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
