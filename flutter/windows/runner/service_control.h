@@ -91,6 +91,96 @@ inline DWORD VerifyExistingServiceBinaryPath(SC_HANDLE service,
   return ERROR_SUCCESS;
 }
 
+// Two independent SCM reads detect modifications during a read-only MSI
+// inspection. They cannot lock SCM configuration or guarantee future state.
+struct CognitivaServiceSnapshot {
+  std::wstring binary_path;
+  std::wstring account;
+  std::wstring load_order_group;
+  std::vector<wchar_t> dependencies;
+  DWORD service_type = 0;
+  DWORD start_type = 0;
+  DWORD error_control = 0;
+};
+
+inline DWORD ReadCognitivaServiceSnapshot(SC_HANDLE service,
+                                         CognitivaServiceSnapshot& snapshot) {
+  DWORD required = 0;
+  if (QueryServiceConfigW(service, nullptr, 0, &required)) {
+    return ERROR_INVALID_DATA;
+  }
+  const DWORD probe = GetLastError();
+  if (probe != ERROR_INSUFFICIENT_BUFFER || required < sizeof(QUERY_SERVICE_CONFIGW) ||
+      required > 65536) {
+    return probe == ERROR_INSUFFICIENT_BUFFER ? ERROR_INVALID_DATA : probe;
+  }
+  // The allocation must be aligned for QUERY_SERVICE_CONFIGW, not just BYTE.
+  std::vector<QUERY_SERVICE_CONFIGW> storage(
+      (required + sizeof(QUERY_SERVICE_CONFIGW) - 1) /
+      sizeof(QUERY_SERVICE_CONFIGW));
+  auto* configuration = storage.data();
+  if (!QueryServiceConfigW(service, configuration,
+                           static_cast<DWORD>(storage.size() * sizeof(QUERY_SERVICE_CONFIGW)),
+                           &required)) {
+    return GetLastError();
+  }
+  if (!configuration->lpBinaryPathName || !*configuration->lpBinaryPathName ||
+      !configuration->lpServiceStartName) {
+    return ERROR_INVALID_DATA;
+  }
+  snapshot.binary_path = configuration->lpBinaryPathName;
+  snapshot.account = configuration->lpServiceStartName;
+  snapshot.load_order_group = configuration->lpLoadOrderGroup
+      ? configuration->lpLoadOrderGroup : L"";
+  snapshot.service_type = configuration->dwServiceType;
+  snapshot.start_type = configuration->dwStartType;
+  snapshot.error_control = configuration->dwErrorControl;
+  snapshot.dependencies.clear();
+  if (configuration->lpDependencies) {
+    const wchar_t* entry = configuration->lpDependencies;
+    // Dependencies are a double-NUL-terminated MULTI_SZ.
+    const auto* data_start = reinterpret_cast<const BYTE*>(configuration);
+    const auto* data_end = data_start + storage.size() * sizeof(QUERY_SERVICE_CONFIGW);
+    while (reinterpret_cast<const BYTE*>(entry) + sizeof(wchar_t) <= data_end &&
+           *entry != L'\\0') {
+      const size_t remaining =
+          (data_end - reinterpret_cast<const BYTE*>(entry)) / sizeof(wchar_t);
+      size_t length = 0;
+      while (length < remaining && entry[length] != L'\\0') ++length;
+      if (length == remaining) return ERROR_INVALID_DATA;
+      snapshot.dependencies.insert(snapshot.dependencies.end(), entry, entry + length + 1);
+      entry += length + 1;
+    }
+    if (reinterpret_cast<const BYTE*>(entry) + sizeof(wchar_t) > data_end)
+      return ERROR_INVALID_DATA;
+  }
+  return ERROR_SUCCESS;
+}
+
+inline DWORD VerifyStableCognitivaServiceConfig(SC_HANDLE service,
+                                                const std::wstring& expected) {
+  CognitivaServiceSnapshot first{};
+  CognitivaServiceSnapshot second{};
+  DWORD result = ReadCognitivaServiceSnapshot(service, first);
+  if (result != ERROR_SUCCESS) return result;
+  if (_wcsicmp(first.binary_path.c_str(), expected.c_str()) != 0 ||
+      first.service_type != SERVICE_WIN32_OWN_PROCESS) {
+    return ERROR_ACCESS_DENIED;
+  }
+  result = ReadCognitivaServiceSnapshot(service, second);
+  if (result != ERROR_SUCCESS) return result;
+  if (first.binary_path != second.binary_path ||
+      first.account != second.account ||
+      first.load_order_group != second.load_order_group ||
+      first.dependencies != second.dependencies ||
+      first.service_type != second.service_type ||
+      first.start_type != second.start_type ||
+      first.error_control != second.error_control) {
+    return ERROR_RETRY;
+  }
+  return ERROR_SUCCESS;
+}
+
 inline bool IsCognitivaExecutablePath(const wchar_t* path) {
   if (!path || !*path) {
     return false;
@@ -326,7 +416,7 @@ inline DWORD InspectCognitivaService(const wchar_t* name,
     return allow_absent && error == ERROR_SERVICE_DOES_NOT_EXIST
                ? ERROR_SUCCESS : error;
   }
-  return VerifyExistingServiceBinaryPath(service.get(), expected);
+  return VerifyStableCognitivaServiceConfig(service.get(), expected);
 }
 
 inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executable,
