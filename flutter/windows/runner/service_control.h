@@ -117,7 +117,11 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
   }
   const DWORD stopped = StopService(service.get());
   if (stopped != ERROR_SUCCESS) {
-    // The uninstall script must still reach its taskkill cleanup.
+    // Never delete a Cognitiva service with an unresolved stop failure.
+    // The upstream RustDesk code retains its existing best-effort policy.
+    if (verify_existing) {
+      return stopped;
+    }
     std::fwprintf(stderr,
                   L"Service did not stop cleanly: Windows error %lu\n", stopped);
   }
