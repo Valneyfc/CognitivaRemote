@@ -87,3 +87,9 @@ A importação do SaaS pode continuar em uma trilha distinta após revisão do r
 - Código e documentação referenciam fluxos reais; testes, homologação e publicação são reportados separadamente.
 
 **Avaliação:** não há base técnica para declarar um percentual de conclusão do produto. A implementação está concentrada em identidade Windows, coexistência, serviço, instalação e URI; **a revisão integral da experiência funcional, a compilação e a homologação ainda representam trabalho material**. O próximo lote deve priorizar o primeiro item P0, não ampliar novamente a instrumentação de serviço sem necessidade demonstrada.
+
+## Etapa P0 — link de orientação de servidor na interface de conexão (2026-12-02)
+
+Na tela `flutter/lib/desktop/pages/connection_page.dart`, o link do aviso de orientação para configuração de servidor (`onUsePublicServerGuide`) foi separado por identidade da distribuição. Para o nome interno de aplicativo `CognitivaRemote`, a orientação abre `https://suporte.cognitivasoftware.com.br`; para RustDesk original e clientes personalizados, mantém `https://rustdesk.com/pricing`. Esta alteração é exclusivamente de navegação informativa na interface, não configura servidores, não substitui HBBS/HBBR, não inicia conexão e não concede acesso remoto. Foi incluída verificação estática em `scripts/test_cognitiva_uri_contract.py`.
+
+**Pendências reais de P0:** revisar demais textos/links comerciais e telas nativas, validar visualmente o fluxo Windows, verificar apontamento de servidor e autenticação com infraestrutura OSS do assinante e homologar a integração URI no ambiente real. Testes e compilação continuam adiados conforme diretriz de concluir a codificação antes da homologação.
