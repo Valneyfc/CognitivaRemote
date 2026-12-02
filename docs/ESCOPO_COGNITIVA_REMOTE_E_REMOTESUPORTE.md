@@ -50,3 +50,40 @@ O repositório é **público**. Revisar licença e confidencialidade do SaaS ant
 Concentrar o próximo lote de alterações em `feature/branding`, começando pela revisão e correção das pendências de identidade de instalador/serviço Windows descritas em `docs/COGNITIVA_BRANDING.md` e verificadas pelos scripts de auditoria. Preservar os bloqueios fail-closed existentes e não gerar pacote de distribuição prematuramente.
 
 A importação do SaaS pode continuar em uma trilha distinta após revisão do risco de publicação de seu código em um repositório público.
+
+## Auditoria funcional de fechamento — 2026-12-02
+
+**Método:** comparação GitHub `develop...feature/branding` (326 commits à frente, sem commits atrás no momento da consulta), leitura dos módulos essenciais e das restrições registradas em `docs/COGNITIVA_BRANDING.md`. Essa contagem inclui correções, documentação e verificações estáticas; **não** significa funcionalidades concluídas nem aprovação funcional.
+
+### Inventário de implementação, evidência e pendências
+
+| Frente | Evidência de código existente no fork | Estado e ação restante |
+| --- | --- | --- |
+| Cliente remoto base | Código RustDesk OSS original preservado em Rust/Flutter, incluindo interface e páginas remotas | **Herdado, não homologado como Cognitiva**. Confirmar na compilação e em sessão autorizada com HBBS/HBBR de um assinante |
+| Identidade visual | `flutter/lib/common.dart`, `flutter/lib/main.dart`, logotipos e ícone vetorial Cognitiva, `Runner.rc` | **Implementação parcial**. Revisar todas as superfícies Windows, ícones de instalador, títulos e strings de conexão; validar visualmente |
+| Identidade técnica/coexistência | `src/common.rs`, `src/core_main.rs`, `src/platform/windows.rs`, `flutter/windows/runner/main.cpp`, manifesto de propriedade e verificações SCM | **Código avançado, não homologado**. Validar separação efetiva de serviço, registro, arquivos, configurações, processos e protocolos contra RustDesk OSS existente |
+| Fluxo de integração por URI | `flutter/lib/common/cognitiva_uri_guard.dart`, `flutter/lib/common.dart`, `src/core_main.rs`, `scripts/check_cognitiva_uri_contract.py` | **Contrato estático implementado**. Validar handoff navegador → aplicativo, servidor/ID/chave, autenticação e consentimento em instalação real; não presumir sessão apenas pelo link |
+| Administração do serviço Windows | `flutter/windows/runner/service_control.h`, diagnósticos e estado/ACL com controles de assinatura | **Proteções extensas no código, não executadas**. Revisar inconsistências entre códigos de saída/estado observado, homologar permissões e possíveis falhas parciais |
+| Instalador EXE, MSI e atualização | `build.py`, `res/msi/`, `src/platform/windows/installer_files.rs`, `staging.rs`, `ownership_manifest.rs`, `src/updater.rs` | **Preparação avançada mas distribuição bloqueada**. Conferir sequência de instalação/upgrade/rollback, publicação e coexistência; ações MSI Cognitiva desativadas |
+| Identidade criptográfica | Regras de verificação Authenticode e pins do publicador documentadas no runner | **Bloqueio externo**. Definir certificado autorizado, dados de pinagem, processo de assinatura e procedência dos binários |
+| Garantia de qualidade | Scripts `scripts/test_cognitiva_*.py`, auditorias e teste Dart de URI | **Cobertura estática escrita, não executada nesta etapa**. Fechar codificação e então executar testes, build Windows e cenários de ponta a ponta |
+| SaaS RemoteSuporte | Plataforma Laravel da VPS e trilha separada `feature/remotesuporte-saas` | **Produto distinto**. Validar integração autorizada do SaaS sem fundir repositórios nem modificar produção; não presumir funcionalidades SaaS só pelo código do fork |
+| Licença e distribuição | Licença AGPL-3.0 e atribuições upstream documentadas | **Revisão final necessária** antes de distribuição, incluindo dependências e fonte correspondente |
+
+### Prioridade de conclusão da codificação
+
+1. **P0 — Fechamento funcional do cliente Windows:** verificar identidade visual de todas as telas/fluxos, configuração de servidor do assinante, inicialização de conexão por URI e separação efetiva do RustDesk original; implementar apenas lacunas comprovadas no código.
+2. **P0 — Fechamento de instalador e atualização:** revisar o fluxo end-to-end EXE/MSI/atualizador, registros de instalação e rollback, removendo inconsistências que impeçam um build seguro; manter ações perigosas desligadas até homologação.
+3. **P1 — Consolidação e integridade:** reduzir verificações duplicadas, harmonizar contratos de erro, resolver conflitos de nomes e remover pendências de código pontuais encontradas na revisão.
+4. **P2 — Fase final, após fechamento de código:** compilar Windows, executar verificações e testes, validar conexão real consentida contra servidores OSS, coexistência, instalação, upgrade, remoção, acessibilidade e empacotamento; liberar distribuição apenas quando identidade criptográfica e requisitos de licença estiverem satisfeitos.
+
+### Critérios verificáveis para encerrar a codificação
+
+- Identidade e interface Windows sem superfícies Cognitiva/RustDesk misturadas indevidamente; upstream continua identificável em atribuições.
+- Cliente aceita servidor autorizado e mantém mecanismos oficiais de autenticação, permissão e consentimento do RustDesk.
+- URI de integração não contorna validações nem inicia acesso sem autorização, e o contrato coincide com o RemoteSuporte.
+- Instalador e atualizador Cognitiva não alteram serviços, arquivos ou registros de instalação RustDesk OSS independente.
+- Não há placeholders operacionais de certificado assinante ou ações MSI habilitadas sem aprovação; qualquer bloqueio remanescente está explicitamente identificado.
+- Código e documentação referenciam fluxos reais; testes, homologação e publicação são reportados separadamente.
+
+**Avaliação:** não há base técnica para declarar um percentual de conclusão do produto. A implementação está concentrada em identidade Windows, coexistência, serviço, instalação e URI; **a revisão integral da experiência funcional, a compilação e a homologação ainda representam trabalho material**. O próximo lote deve priorizar o primeiro item P0, não ampliar novamente a instrumentação de serviço sem necessidade demonstrada.
