@@ -117,6 +117,34 @@ class CognitivaMsiArpTest(unittest.TestCase):
                 self.assertIn('&lt;&gt;', match.group(1))
                 self.assertIn('CognitivaRemote', match.group(1))
 
+    def test_read_only_service_probes_are_declared_but_never_scheduled(self):
+        import re
+
+        wxs = (Path(__file__).resolve().parents[1] /
+               "res/msi/Package/Components/RustDesk.wxs").read_text(
+                   encoding="utf-8"
+               )
+        probes = (
+            ("CognitivaInspectServiceForInstall", "inspect-for-install", "InstallFiles"),
+            ("CognitivaInspectServiceForRemoval", "inspect-for-removal", "RemoveFiles"),
+        )
+        for name, operation, phase in probes:
+            with self.subTest(probe=name):
+                declaration = re.search(
+                    rf'<CustomAction\s+Id="{name}"[^>]*>', wxs, re.S
+                )
+                schedule = re.search(
+                    rf'<Custom\s+Action="{name}"[^>]*>', wxs, re.S
+                )
+                self.assertIsNotNone(declaration)
+                self.assertIsNotNone(schedule)
+                self.assertIn('FileRef="App.exe"', declaration.group(0))
+                self.assertIn('--service-control ' + operation, declaration.group(0))
+                self.assertIn('Return="check"', declaration.group(0))
+                self.assertIn('[INSTALLFOLDER_INNER]CognitivaRemote.exe', declaration.group(0))
+                self.assertIn(phase, schedule.group(0))
+                self.assertIn('Condition="0"', schedule.group(0))
+
     def test_unrelated_custom_clients_keep_upstream_defaults(self):
         custom = preprocess.default_arp_properties("OtherCustomClient")
         self.assertEqual(
