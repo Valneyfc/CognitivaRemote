@@ -594,8 +594,17 @@ inline void CognitivaServicePartial(const wchar_t* state, DWORD error);
 // Confirm that the service reached RUNNING after SCM accepted StartService.
 // A bounded read-only query is used only by the Cognitiva build. Success of
 // StartService alone does not prove that the service remains operational.
-inline DWORD VerifyCognitivaServiceRunning(SC_HANDLE service) {
+// Read-only wait for an observed final SCM state. The checkpoint and wait
+// hint are treated as hints only; a fixed absolute deadline still applies.
+// All waits have bounded duration and never retry SCM mutations.
+inline DWORD WaitForCognitivaServiceState(SC_HANDLE service,
+                                         DWORD desired_state,
+                                         DWORD pending_state,
+                                         DWORD alternative_pending_state) {
   const ULONGLONG started = GetTickCount64();
+  ULONGLONG progress_at = started;
+  DWORD checkpoint = 0;
+  bool saw_progress = false;
   while (true) {
     SERVICE_STATUS_PROCESS state{};
     DWORD bytes_needed = 0;
@@ -604,16 +613,57 @@ inline DWORD VerifyCognitivaServiceRunning(SC_HANDLE service) {
                               &bytes_needed)) {
       return GetLastError();
     }
-    if (state.dwCurrentState == SERVICE_RUNNING) return ERROR_SUCCESS;
-    if (state.dwCurrentState != SERVICE_START_PENDING &&
-        state.dwCurrentState != SERVICE_CONTINUE_PENDING) {
+    if (state.dwCurrentState == desired_state) return ERROR_SUCCESS;
+    if (state.dwCurrentState != pending_state &&
+        state.dwCurrentState != alternative_pending_state) {
       return ERROR_SERVICE_NOT_ACTIVE;
     }
-    if (GetTickCount64() - started >= kStopTimeoutMilliseconds) {
-      return ERROR_TIMEOUT;
+    const ULONGLONG now = GetTickCount64();
+    if (now - started >= kStopTimeoutMilliseconds) return ERROR_TIMEOUT;
+    if (!saw_progress || state.dwCheckPoint != checkpoint) {
+      checkpoint = state.dwCheckPoint;
+      progress_at = now;
+      saw_progress = true;
     }
-    Sleep(kPollIntervalMilliseconds);
+    // Service wait hints may be excessively long or zero. Clamp stall and
+    // polling intervals, preserving the global 30-second deadline.
+    const DWORD stall_limit =
+        state.dwWaitHint < 1000 ? 1000 :
+        (state.dwWaitHint > 10000 ? 10000 : state.dwWaitHint);
+    if (now - progress_at >= stall_limit) return ERROR_TIMEOUT;
+    const DWORD poll =
+        state.dwWaitHint < 1000 ? kPollIntervalMilliseconds :
+        (state.dwWaitHint / 10 > 1000 ? 1000 : state.dwWaitHint / 10);
+    const ULONGLONG remaining = kStopTimeoutMilliseconds - (now - started);
+    Sleep(static_cast<DWORD>(remaining < poll ? remaining : poll));
   }
+}
+
+inline DWORD VerifyCognitivaServiceRunning(SC_HANDLE service) {
+  return WaitForCognitivaServiceState(service, SERVICE_RUNNING,
+                                     SERVICE_START_PENDING,
+                                     SERVICE_CONTINUE_PENDING);
+}
+
+inline DWORD StopCognitivaService(SC_HANDLE service) {
+  SERVICE_STATUS_PROCESS state{};
+  DWORD bytes_needed = 0;
+  if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
+                            reinterpret_cast<BYTE*>(&state), sizeof(state),
+                            &bytes_needed)) {
+    return GetLastError();
+  }
+  if (state.dwCurrentState == SERVICE_STOPPED) return ERROR_SUCCESS;
+  if (state.dwCurrentState != SERVICE_STOP_PENDING) {
+    SERVICE_STATUS stopped{};
+    if (!ControlService(service, SERVICE_CONTROL_STOP, &stopped)) {
+      const DWORD error = GetLastError();
+      if (error != ERROR_SERVICE_NOT_ACTIVE) return error;
+    }
+  }
+  return WaitForCognitivaServiceState(service, SERVICE_STOPPED,
+                                     SERVICE_STOP_PENDING,
+                                     SERVICE_STOP_PENDING);
 }
 
 inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executable,
@@ -654,7 +704,8 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
       return CognitivaServiceFailure(L"remove.before_stop", verified);
     }
   }
-  const DWORD stopped = StopService(service.get());
+  const DWORD stopped = verify_existing
+      ? StopCognitivaService(service.get()) : StopService(service.get());
   if (stopped != ERROR_SUCCESS) {
     // Never delete a Cognitiva service with an unresolved stop failure.
     // The upstream RustDesk code retains its existing best-effort policy.
