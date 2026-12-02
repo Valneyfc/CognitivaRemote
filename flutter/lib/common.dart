@@ -3896,13 +3896,17 @@ class _CognitivaLogo extends StatelessWidget {
   }
 }
 
-// The standard edition uses Cognitiva branding; configured custom clients
-// retain their own logos and existing fallback behavior.
+// Only the actual Cognitiva distribution may display Cognitiva assets.
+// Preserve both upstream RustDesk and independently branded custom clients.
+bool get isCognitivaRemoteDistribution =>
+    !bind.isCustomClient() &&
+    bind.mainGetAppNameSync() == 'CognitivaRemote';
+
 Widget loadLogo() =>
-    bind.isCustomClient() ? const _Logo() : const _CognitivaLogo();
+    isCognitivaRemoteDistribution ? const _CognitivaLogo() : const _Logo();
 
 Widget loadIcon(double size) {
-  if (!bind.isCustomClient()) {
+  if (isCognitivaRemoteDistribution) {
     return SvgPicture.asset(
       'assets/cognitiva_remote_icon.svg',
       width: size,
