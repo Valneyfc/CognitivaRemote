@@ -249,6 +249,25 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva interrupted update lacks persistent verified baseline diagnostics")
 
+    # Verified temporary recovery inputs: copy only the branded executable
+    # and its previously validated manifest into protected handoff staging.
+    # They are NOT persistent and must never be automatically restored.
+    if not (
+        'pub(super) fn verified_original_exe_sha256(root: &Path)' in ownership_manifest
+        and 'verify_installed_payload(root)?;' in ownership_manifest
+        and 'Some("CognitivaRemote.exe")' in ownership_manifest
+        and 'let previous_staged_files = if app_name == "CognitivaRemote"' in update_body
+        and 'ownership_manifest::verified_original_exe_sha256(root)?' in update_body
+        and 'installer_files::ProtectedInstallFile::copy_verified(' in update_body
+        and 'root.join("CognitivaRemote.exe")' in update_body
+        and '&root.join(ownership_manifest::MANIFEST_FILE)' in update_body
+        and 'files.extend(previous_staged_files);' in update_body
+        and 'Vec::new()' in update_body
+        and 'fs::remove_file' not in ownership_manifest
+        and 'fs::remove_dir_all' not in ownership_manifest
+    ):
+        problems.append("Cognitiva temporary recovery inputs are not individually verified")
+
     # The EXE updater must stage a NEW manifest, copy it after payload files
     # and only then write version metadata. MSI upgrades remain a separate path.
     update_start = windows.find("pub fn update_me(debug: bool) -> ResultType<()> {")
