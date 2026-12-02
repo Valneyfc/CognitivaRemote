@@ -70,6 +70,19 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
             header,
         )
 
+    def test_existing_cognitiva_service_requires_matching_binary_path(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("VerifyExistingServiceBinaryPath(", header)
+        self.assertIn("QueryServiceConfigW(service, configuration", header)
+        self.assertIn("SERVICE_START | (verify_existing ? SERVICE_QUERY_CONFIG : 0)", header)
+        self.assertIn("_wcsicmp(configuration->lpBinaryPathName, expected.c_str())", header)
+        self.assertIn("return ERROR_ACCESS_DENIED;", header)
+        self.assertIn("if (verify_existing) {", header)
+        self.assertIn("return verified;", header)
+        self.assertIn("IsCognitivaRunner());", header)
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
