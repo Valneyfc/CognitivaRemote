@@ -80,6 +80,28 @@ class CognitivaUriContractTests(unittest.TestCase):
         self.assertIn("return Image.asset('assets/icon.png'", scoped_assets)
         self.assertNotIn("if (!bind.isCustomClient())", scoped_assets)
 
+    def test_public_server_guide_requires_verified_standard_client(self):
+        page = (ROOT / "flutter/lib/desktop/pages/connection_page.dart").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("final _svcIsUsingPublicServer = false.obs;", page)
+        guide = page.split("setupServerWidget() => Flexible(", 1)[1].split(
+            "basicWidget() => Row(", 1
+        )[0]
+        for condition in (
+            "offstage: bind.isCustomClient() ||",
+            "_svcStopped.value ||",
+            "stateGlobal.svcStatus.value != SvcStatus.ready ||",
+            "!_svcIsUsingPublicServer.value,",
+            "onTap: onUsePublicServerGuide",
+        ):
+            self.assertIn(condition, guide)
+        self.assertIn(
+            "_svcIsUsingPublicServer.value = await bind.mainIsUsingPublicServer();",
+            page,
+        )
+        self.assertNotIn("mainSetOption(", guide)
+
     def test_missing_source_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             result = contract.inspect(Path(directory))
