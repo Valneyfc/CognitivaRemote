@@ -69,7 +69,7 @@ def scan(root: Path) -> dict:
         "separate_registry_paths_reviewed": (
             "COGNITIVA_REGISTRY_ROOT" in windows
             and 'format!("{HKLM_PREFIX}{COGNITIVA_REGISTRY_ROOT}")' in windows
-            and 'Key="Software\\\\$(var.Product)\\\\InstallState\\\\$(var.Product)"' in regs
+            and r'Key="Software\$(var.Product)\InstallState\$(var.Product)"' in regs
         ),
         "upstream_license_preserved": (
             'license_content.replace("RustDesk", app_name)' not in preprocess
