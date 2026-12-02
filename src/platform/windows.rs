@@ -2588,6 +2588,20 @@ fn inspect_cognitiva_pending_update() {
     // complete process restart must not mistake a partial copy for an
     // installed, authorised version or resume services automatically.
     let previous_digest = get_reg_of(&subkey, "UpdatePreviousManifestSha256");
+    let recovery_path = get_reg_of(&subkey, "UpdateRecoveryPath");
+    if !recovery_path.is_empty() {
+        match ownership_manifest::verify_persisted_recovery_pair(
+            std::path::Path::new(&recovery_path),
+            &previous_digest,
+        ) {
+            Ok(()) => log::warn!(
+                "Cognitiva Remote original EXE and manifest have verified persistent recovery copies; manual recovery review is still required"
+            ),
+            Err(error) => log::error!(
+                "Cognitiva Remote persistent recovery pair cannot be verified: {error}"
+            ),
+        }
+    }
     if !previous_digest.is_empty() {
         if previous_digest.len() != 64
             || !previous_digest.bytes().all(|c| c.is_ascii_hexdigit())
