@@ -289,6 +289,42 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         for forbidden in ("StartServiceW(", "StopService(", "DeleteService(", "ChangeServiceConfigW("):
             self.assertNotIn(forbidden, inspect)
 
+    def test_msi_inspection_checks_service_owner_and_dacl_without_writing(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("inline DWORD ReadCognitivaServiceSecurity(")
+        end = header.index("inline bool IsCognitivaExecutablePath(", start)
+        security = header[start:end]
+        for item in (
+            "QueryServiceObjectSecurity(",
+            "OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION",
+            "GetSecurityDescriptorOwner(",
+            "WinLocalSystemSid",
+            "WinBuiltinAdministratorsSid",
+            "GetSecurityDescriptorDacl(",
+            "IsValidAcl(dacl)",
+            "GetAce(dacl, i, &ace)",
+            "ACCESS_ALLOWED_ACE_TYPE",
+            "MapGenericMask(&mask, &service_rights)",
+            "SERVICE_CHANGE_CONFIG | SERVICE_STOP",
+            "WRITE_DAC | WRITE_OWNER | DELETE",
+            "ReadCognitivaServiceSecurity(service, first)",
+            "ReadCognitivaServiceSecurity(service, second)",
+            "first == second ? ERROR_SUCCESS : ERROR_RETRY",
+        ):
+            self.assertIn(item, security)
+        for item in ("SetServiceObjectSecurity(", "ChangeServiceConfigW(", "SetNamedSecurityInfoW("):
+            self.assertNotIn(item, security)
+        inspect = header[header.index("inline DWORD InspectCognitivaService("):
+                         header.index("inline DWORD RemoveService(")]
+        self.assertIn("SERVICE_QUERY_CONFIG | READ_CONTROL", inspect)
+        self.assertIn("VerifyStableCognitivaServiceSecurity(service.get())", inspect)
+        self.assertLess(
+            inspect.index("VerifyStableCognitivaServiceConfig(service.get(), expected)"),
+            inspect.index("VerifyStableCognitivaServiceSecurity(service.get())"),
+        )
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
