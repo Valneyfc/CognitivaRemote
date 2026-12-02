@@ -134,6 +134,28 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertIn("IsCognitivaRunner() && count == kInstallArgumentCount", dispatch)
         self.assertIn('operation == L"inspect-for-install");', dispatch)
 
+    def test_msi_inspection_rejects_untrusted_executable_paths(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("inline DWORD VerifyCognitivaInspectionExecutable(")
+        end = header.index("inline DWORD InspectCognitivaService(", start)
+        check = header[start:end]
+        self.assertIn("GetModuleFileNameW(nullptr, module_path.data()", check)
+        self.assertIn("_wcsicmp(module_path.data(), path) != 0", check)
+        self.assertIn("GetFileAttributesW(current.c_str())", check)
+        self.assertIn("FILE_ATTRIBUTE_REPARSE_POINT", check)
+        self.assertIn("FILE_ATTRIBUTE_DIRECTORY", check)
+        self.assertIn('part == L".."', check)
+        self.assertIn("path_length < 3 || path_length >= 32768", check)
+        self.assertIn("return ERROR_ACCESS_DENIED;", check)
+        inspect = header[end:header.index("inline DWORD RemoveService(", end)]
+        self.assertLess(
+            inspect.index("VerifyCognitivaInspectionExecutable("),
+            inspect.index("OpenSCManagerW("),
+        )
+        self.assertIn("if (verified_file != ERROR_SUCCESS)", inspect)
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
