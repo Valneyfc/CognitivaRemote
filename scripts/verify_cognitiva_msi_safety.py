@@ -743,7 +743,7 @@ def blockers(root: Path) -> list[str]:
         'WTD_STATEACTION_VERIFY',
         'WTD_STATEACTION_CLOSE',
         'status != ERROR_SUCCESS || !approved_signer ||',
-        'VerifyCognitivaAuthenticode(expected_executable)',
+        'VerifyCognitivaAuthenticode(expected_executable, file.get())',
     )) or 'target_link_libraries(${BINARY_NAME} PRIVATE wintrust crypt32)' not in runner_cmake:
         problems.append("Cognitiva MSI executable Authenticode trust guard is missing")
 
@@ -768,6 +768,22 @@ def blockers(root: Path) -> list[str]:
         'target_link_libraries(${BINARY_NAME} PRIVATE wintrust crypt32)',
     )):
         problems.append("Cognitiva trusted signer SHA-256 pin policy is missing")
+
+    # Hold a non-write/non-delete-shared handle to the candidate binary while
+    # WinTrust and read-only SCM configuration checks run. This reduces, but
+    # cannot eliminate, filesystem or service-configuration races.
+    if not all(marker in service_control for marker in (
+        'using FileHandle = std::unique_ptr',
+        'inline DWORD OpenCognitivaInspectionFile(',
+        'CreateFileW(path, GENERIC_READ, FILE_SHARE_READ',
+        'FILE_FLAG_OPEN_REPARSE_POINT',
+        'GetFileInformationByHandle(file.get()',
+        'file.hFile = file_handle;',
+        'FileHandle file(nullptr, CloseHandle);',
+        'OpenCognitivaInspectionFile(expected_executable, file)',
+        'VerifyCognitivaAuthenticode(expected_executable, file.get())',
+    )):
+        problems.append("Cognitiva MSI executable handle integrity guard is missing")
 
     # Keep the upstream rustdesk:// registration separate from the
     # cognitivaremote:// handler; the SaaS currently opens only RustDesk.
