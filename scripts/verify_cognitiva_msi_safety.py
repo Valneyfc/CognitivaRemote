@@ -731,6 +731,22 @@ def blockers(root: Path) -> list[str]:
     )):
         problems.append("Cognitiva MSI executable inspection path guard is missing")
 
+    # A branded MSI preflight must refuse unsigned or Windows-untrusted
+    # executables before querying SCM. Trust alone does not pin the publisher.
+    if not all(marker in service_control for marker in (
+        '#include <wintrust.h>',
+        '#include <softpub.h>',
+        'inline DWORD VerifyCognitivaAuthenticode(',
+        'WINTRUST_ACTION_GENERIC_VERIFY_V2',
+        'WTD_UI_NONE',
+        'WTD_REVOKE_WHOLECHAIN',
+        'WTD_STATEACTION_VERIFY',
+        'WTD_STATEACTION_CLOSE',
+        'status != ERROR_SUCCESS || close_status != ERROR_SUCCESS',
+        'VerifyCognitivaAuthenticode(expected_executable)',
+    )) or 'target_link_libraries(${BINARY_NAME} PRIVATE wintrust)' not in runner_cmake:
+        problems.append("Cognitiva MSI executable Authenticode trust guard is missing")
+
     # Keep the upstream rustdesk:// registration separate from the
     # cognitivaremote:// handler; the SaaS currently opens only RustDesk.
     # Source markers are an integration guard, not proof of runtime routing.
