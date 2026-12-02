@@ -916,6 +916,34 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva partial service result or rollback status safety is missing")
 
+    # A start request is not sufficient proof of running state. The branded
+    # runner must observe SERVICE_RUNNING; service removal remains pending
+    # even if DeleteService accepts its request.
+    observer_start = service_control.find("inline DWORD VerifyCognitivaServiceRunning(")
+    observer_end = service_control.find("inline DWORD RemoveService(", observer_start)
+    observer = service_control[observer_start:observer_end] if observer_start >= 0 and observer_end > observer_start else ""
+    if not (
+        "QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO," in observer
+        and "state.dwCurrentState == SERVICE_RUNNING" in observer
+        and "state.dwCurrentState != SERVICE_START_PENDING" in observer
+        and "state.dwCurrentState != SERVICE_CONTINUE_PENDING" in observer
+        and "GetTickCount64() - started >= kStopTimeoutMilliseconds" in observer
+        and not any(item in observer for item in (
+            "CreateServiceW(", "DeleteService(", "StartServiceW(", "ControlService(",
+        ))
+        and 'CognitivaServicePartial(L"stopped_confirmed", ERROR_SUCCESS)' in removal
+        and 'CognitivaServicePartial(L"delete_requested", ERROR_SUCCESS)' in removal
+        and 'CognitivaServicePartial(L"delete_pending", error)' in removal
+        and "SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG | READ_CONTROL" in installation
+        and "VerifyCognitivaServiceRunning(service.get())" in installation
+        and 'CognitivaServicePartial(L"start_unconfirmed", observed)' in installation
+        and 'CognitivaServicePartial(L"existing_run_unconfirmed", observed)' in installation
+        and 'CognitivaServiceFailure(L"install.start_observation", observed)' in installation
+        and 'CognitivaServiceFailure(L"install.existing_observation", observed)' in installation
+        and 'L"delete_completed"' not in removal
+    ):
+        problems.append("Cognitiva service state observation or pending deletion guard missing")
+
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
     if not all(marker in service_control for marker in (
