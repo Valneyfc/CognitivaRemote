@@ -4224,6 +4224,8 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
             } else {
                 String::new()
             };
+            #[cfg(not(feature = "cognitiva-remote"))]
+            let recovery_record = String::new();
             #[cfg(feature = "cognitiva-remote")]
             let baseline_record = if let Some(digest) = previous_baseline_digest.as_ref() {
                 format!(
