@@ -67,6 +67,24 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Generated MSI payload components do not have stable GUIDs")
 
+    # Pending EXE updates may have partially copied files. Recovery inspection
+    # is read-only, bounded, and refuses redirected or malformed paths.
+    if not (
+        'pub(super) fn diagnose_partial_update(root: &Path)' in ownership_manifest
+        and 'pub(super) struct RecoveryDiagnosis' in ownership_manifest
+        and 'diagnosis.missing += 1' in ownership_manifest
+        and 'diagnosis.mismatched += 1' in ownership_manifest
+        and 'diagnosis.unreadable += 1' in ownership_manifest
+        and 'FILE_ATTRIBUTE_REPARSE_POINT' in ownership_manifest
+        and 'expected_total > MAX_BYTES' in ownership_manifest
+        and 'files.len() > MAX_FILES' in ownership_manifest
+        and 'fs::remove_dir_all' not in ownership_manifest
+        and 'fs::remove_file' not in ownership_manifest
+        and 'ownership_manifest::diagnose_partial_update(std::path::Path::new(&path))' in windows
+        and 'only a new verified update can repair the payload' in windows
+    ):
+        problems.append("Cognitiva interrupted update read-only recovery diagnostics are missing")
+
     # A source-payload manifest must be generated BEFORE EXE installation,
     # staged as a protected handoff file and copied into the branded install
     # directory. This is an inventory snapshot, never deletion authority.
