@@ -559,7 +559,8 @@ inline DWORD InspectCognitivaRecovery(const wchar_t* name,
                                         READ_CONTROL), CloseServiceHandle);
   if (!service) return GetLastError();
   const std::wstring expected =
-      L"\\\"" + std::wstring(executable) + L"\\\" --service";
+      L"\"" + std::wstring(executable) + L"\" --service";
+
   const DWORD verified = VerifyStableCognitivaServiceConfig(service.get(), expected);
   if (verified != ERROR_SUCCESS) return verified;
   const DWORD secured = VerifyStableCognitivaServiceSecurity(service.get());
@@ -578,7 +579,7 @@ inline DWORD InspectCognitivaRecovery(const wchar_t* name,
       state.dwCurrentState == SERVICE_PAUSE_PENDING;
   std::fwprintf(stderr,
                 L"COGNITIVA_RECOVERY version=1 state=%ls action=%ls "
-                L"checkpoint=%lu wait_hint_ms=%lu\\n",
+                L"checkpoint=%lu wait_hint_ms=%lu\n",
                 label, pending ? L"observe_or_review" : L"manual_review",
                 state.dwCheckPoint, state.dwWaitHint);
   return ERROR_SUCCESS;
