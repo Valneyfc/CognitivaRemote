@@ -514,3 +514,13 @@ Avaliadas as propriedades ARP do Windows em `res/msi/preprocess.py`, o fragmento
 Valores que poderiam ocultar o programa ou restringir a remoção, como `ARPSYSTEMCOMPONENT` e `ARPNOREMOVE`, bem como chaves arbitrárias de estado no Registro, são rejeitados nesse perfil. O tratamento anterior para RustDesk OSS e outros clientes personalizados permanece inalterado. A validação não altera credenciais, serviços, Registro ou políticas do Windows durante a edição do código.
 
 Atualizado `scripts/verify_cognitiva_msi_safety.py` para exigir a proteção, e adicionados dois casos de regressão em `scripts/test_cognitiva_msi_arp.py`, abrangendo rejeições e propriedades informativas permitidas. **Testes, build e instalador não executados.** A verificação é estática, não resolve assinatura, coexistência ou desinstalação e **não autoriza distribuir o MSI**.
+
+## Windows runner — identidade da janela exclusiva do perfil Cognitiva (2026-12-02)
+
+Na revisão de `flutter/windows/runner/main.cpp` foi encontrada uma alteração que substituía indiscriminadamente o título `RustDesk` pelo título `Cognitiva Remote`, inclusive em executáveis compilados **sem** o perfil Cognitiva. Isso poderia modificar a identidade do cliente original, o encontro da janela existente e o destino do encaminhamento de argumentos e URIs de conexão.
+
+A substituição passou a existir somente sob `#if defined(COGNITIVA_REMOTE_DISTRIBUTION) && COGNITIVA_REMOTE_DISTRIBUTION`, macro definida no CMake do runner exclusivamente quando `COGNITIVA_REMOTE_BUILD=1`. No perfil Cognitiva, o título comercial é apresentado apenas quando o núcleo retorna a identidade técnica `CognitivaRemote`. Se o executável Cognitiva carregar inesperadamente um núcleo que se identifique como `RustDesk`, o launcher encerra antes de buscar janelas ou encaminhar URIs, em vez de assumir a identidade de outro aplicativo. Identidades de clientes personalizados diferentes permanecem inalteradas.
+
+O verificador de código `scripts/verify_cognitiva_msi_safety.py` ganhou a condição estática, e `scripts/test_cognitiva_runner_identity.py` contém regressões de isolamento da marca, recusa de núcleo incompatível, macro CMake opt-in e ausência de guarda. **Nenhum teste, compilação C++, instalação ou sessão remota foi executado.** Não houve mudança no protocolo, hbbs/hbbr, autenticação ou consentimento.
+
+**Limite:** inspeção estática não comprova que as DLLs distribuídas correspondem ao executável, nem evita todas as colisões de URI, processo e registro; a verificação em Windows real e a assinatura de binários continuam obrigatórias antes de publicar.
