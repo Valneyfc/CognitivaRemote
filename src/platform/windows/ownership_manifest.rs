@@ -357,6 +357,142 @@ pub(super) fn verify_installed_payload(root: &Path) -> ResultType<ManifestVerifi
     Ok(summary)
 }
 
+/// Bounded, read-only diagnosis after an interrupted EXE update. Only ordinary
+/// missing or mismatched files are counted. Redirected paths, malformed
+/// manifests and other unsafe states abort the diagnostic without recovery.
+#[derive(Debug, Default)]
+pub(super) struct RecoveryDiagnosis {
+    pub expected: usize,
+    pub verified: usize,
+    pub missing: usize,
+    pub mismatched: usize,
+    pub unreadable: usize,
+}
+
+pub(super) fn diagnose_partial_update(root: &Path) -> ResultType<RecoveryDiagnosis> {
+    if !root.is_absolute() {
+        bail!("Cognitiva recovery requires an absolute installation path");
+    }
+    check_regular_ancestors(root, root)?;
+    let manifest_path = root.join(MANIFEST_FILE);
+    check_regular_ancestors(&manifest_path, root)?;
+    let info = fs::symlink_metadata(&manifest_path)?;
+    if !info.is_file() || info.len() > 32 * 1024 * 1024 {
+        bail!("Cognitiva recovery manifest is invalid or too large");
+    }
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
+    if manifest["schema_version"].as_u64() != Some(1)
+        || manifest["product"].as_str() != Some("CognitivaRemote")
+        || manifest["kind"].as_str() != Some("source-payload-snapshot")
+    {
+        bail!("Cognitiva recovery manifest identity is invalid");
+    }
+    let files = manifest["files"]
+        .as_array()
+        .ok_or_else(|| anyhow!("Cognitiva recovery manifest has no file list"))?;
+    if files.len() > MAX_FILES || manifest["file_count"].as_u64() != Some(files.len() as u64) {
+        bail!("Cognitiva recovery manifest file count is invalid");
+    }
+    let mut seen = HashSet::new();
+    let mut expected_total = 0u64;
+    let mut diagnosis = RecoveryDiagnosis {
+        expected: files.len(),
+        ..RecoveryDiagnosis::default()
+    };
+    for entry in files {
+        let relative = entry["path"].as_str()
+            .ok_or_else(|| anyhow!("Cognitiva recovery file path is missing"))?;
+        let relative_path = Path::new(relative);
+        if relative.is_empty() || relative.contains('\\')
+            || relative.contains(':') || relative.contains('\0')
+            || relative.eq_ignore_ascii_case(MANIFEST_FILE)
+            || relative_path.is_absolute()
+            || relative_path.components().any(|c| !matches!(c, Component::Normal(_)))
+            || !seen.insert(relative.to_lowercase())
+        {
+            bail!("Cognitiva recovery manifest contains an unsafe or duplicate path");
+        }
+        let expected_size = entry["size"].as_u64()
+            .ok_or_else(|| anyhow!("Cognitiva recovery entry size is missing"))?;
+        expected_total = expected_total.checked_add(expected_size)
+            .ok_or_else(|| anyhow!("Cognitiva recovery manifest size overflow"))?;
+        if expected_total > MAX_BYTES {
+            bail!("Cognitiva recovery manifest exceeds payload limit");
+        }
+        let expected_hash = entry["sha256"].as_str()
+            .ok_or_else(|| anyhow!("Cognitiva recovery entry hash is missing"))?;
+        if expected_hash.len() != 64 || !expected_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("Cognitiva recovery entry hash is invalid");
+        }
+        let target = root.join(relative_path);
+        // A missing leaf is a normal partial-copy outcome; any reparse point
+        // or unexpected intermediate entry is unsafe and aborts diagnosis.
+        let mut absent = false;
+        for ancestor in target.ancestors() {
+            match fs::symlink_metadata(ancestor) {
+                Ok(metadata) => {
+                    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                        bail!("Cognitiva recovery encountered a redirected path");
+                    }
+                    if ancestor != target && !metadata.is_dir() {
+                        bail!("Cognitiva recovery encountered a non-directory ancestor");
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => absent = true,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if absent {
+            diagnosis.missing += 1;
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&target)?;
+        if !metadata.is_file() || metadata.len() != expected_size {
+            diagnosis.mismatched += 1;
+            continue;
+        }
+        let mut source = match File::open(&target) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                diagnosis.unreadable += 1;
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let mut digest = Sha256::new();
+        let mut count = 0u64;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = match source.read(&mut buf) {
+                Ok(n) => n,
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    diagnosis.unreadable += 1;
+                    count = u64::MAX;
+                    break;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if n == 0 { break; }
+            count = count.checked_add(n as u64)
+                .ok_or_else(|| anyhow!("Cognitiva recovery file size overflow"))?;
+            if count > expected_size { break; }
+            digest.update(&buf[..n]);
+        }
+        if count == u64::MAX {
+            continue;
+        }
+        if count != expected_size || format!("{:x}", digest.finalize()) != expected_hash.to_ascii_lowercase() {
+            diagnosis.mismatched += 1;
+        } else {
+            diagnosis.verified += 1;
+        }
+    }
+    if manifest["total_bytes"].as_u64() != Some(expected_total) {
+        bail!("Cognitiva recovery manifest total size is invalid");
+    }
+    Ok(diagnosis)
+}
+
 fn check_regular_ancestors(path: &Path, root: &Path) -> ResultType<()> {
     if !path.starts_with(root) {
         bail!("Cognitiva manifest path escapes the installation directory");
