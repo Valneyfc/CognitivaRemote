@@ -466,3 +466,13 @@ Na inicialização, `inspect_cognitiva_pending_update()` consulta a referência 
 A funcionalidade não constitui rollback: se a cópia tiver sobrescrito arquivos, o SHA-256 antigo não recupera seu conteúdo. Uma recuperação transacional completa exigirá cópias verificadas e protegidas dos arquivos, política de posse e substituição segura no Windows, com prevenção de corridas de caminhos (TOCTOU). Não houve compilação, execução de verificações estáticas, testes Windows ou homologação nesta etapa.
 
 - 2026-12-01: adicionada referência persistente do manifesto original e diagnóstico somente de leitura após atualização EXE interrompida.
+
+## Windows EXE: cópias temporárias verificadas para recuperação
+
+A preparação da atualização EXE Cognitiva agora tenta criar duas cópias de segurança *temporárias* do estado anterior: `CognitivaRemote.exe` e `.cognitivaremote-install-manifest.json`. A operação só é considerada quando existe uma linha de base anterior integralmente validada por SHA-256 e sem `UpdatePending` anterior. A nova rotina `verified_original_exe_sha256()` extrai o hash esperado do executável após revalidar o conjunto de arquivos instalados.
+
+As cópias são criadas pelo mecanismo já existente `ProtectedInstallFile::copy_verified()`, que verifica SHA-256 e grava em área temporária protegida por ACL/handles. Elas são retidas no conjunto `InstallCommands.files` durante a execução elevada e seguem o ciclo normal de limpeza do handoff. Caso os arquivos antigos não possam ser lidos ou copiados, o sistema registra a indisponibilidade e segue com a atualização previamente validada, sem declarar proteção de rollback. Nenhuma cópia é aplicada automaticamente sobre a instalação.
+
+**Limite essencial:** essas cópias não são persistentes após o handoff. Ainda não permitem recuperar arquivos após queda de energia ou interrupção definitiva do atualizador, nem representam backup completo dos componentes distribuídos. Para um rollback durável será necessário implementar armazenamento de recuperação persistente protegido, cobertura integral dos arquivos, identificação de propriedade, promoção atômica e validação do conteúdo antes de restaurá-lo. A exclusão recursiva segue desabilitada. Nenhuma compilação, execução de testes ou homologação foi realizada.
+
+- 2026-12-01: criada preparação não destrutiva de cópias temporárias SHA-256 verificadas do EXE e manifesto anteriores, sem restauração automática.
