@@ -660,3 +660,11 @@ Se o início falhar e o operador solicitar `create-service-with-rollback`, a rot
 A regressão fonte `scripts/test_cognitiva_runner_identity.py` e o pré-flight `scripts/verify_cognitiva_msi_safety.py` foram atualizados para rejeitar remoção em caso de validação falha e para exigir o vínculo ao indicador `created`. Não houve execução de testes ou compilação.
 
 **Pendências:** validar a semântica do SCM em ambientes Windows suportados, tratamento de falha parcial, recuperação de serviço recém-criado que não passou na validação, reversão de MSI e race conditions envolvendo administradores. Certificados reais aprovados ainda ausentes e ações MSI continuam desativadas (`Condition="0"`). Nenhum fluxo de publicação foi liberado.
+
+## Windows — diagnósticos de falhas de serviço sem dados sensíveis (2026-12-02)
+
+O runner `flutter/windows/runner/service_control.h` recebeu `CognitivaServiceFailure`, que escreve no fluxo de erro apenas uma etapa fixa da operação e o código numérico de erro do Windows, no formato `COGNITIVA_SERVICE stage=<etapa> windows_error=<código>`. A rotina não formata caminho do executável, parâmetros de linha de comando, contas, certificados, nomes fornecidos externamente ou informações de autenticação.
+
+O caminho Cognitiva de criação/reutilização identifica falhas nas etapas `install.preflight`, `install.scm_open`, `install.create`, `install.reuse_open`, `install.reuse_verify`, `install.created_verify`, `install.start` e `install.rollback`. A remoção possui `remove.preflight`, `remove.scm_open`, `remove.service_open`, `remove.before_stop`, `remove.stop`, `remove.before_delete` e `remove.delete`. A emissão por etapa fica restrita ao ramo Cognitiva, mantendo o tratamento legado do RustDesk original. O tratamento seguro de rollback e a proibição de excluir registros preexistentes foram preservados.
+
+Foram acrescentadas verificações estáticas em `scripts/test_cognitiva_runner_identity.py` e `scripts/verify_cognitiva_msi_safety.py`. **A saída no stderr não é um registro persistente, auditoria centralizada ou comprovação de evento na VPS.** Nenhum teste, compilação ou instalação foi executado. As ações MSI Cognitiva continuam desativadas, o certificado autorizado continua pendente e não houve publicação.
