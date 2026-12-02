@@ -653,6 +653,18 @@ def blockers(root: Path) -> list[str]:
         and 'IsCognitivaExecutablePath(args[4])' in service_control
     ):
         problems.append("Native Cognitiva service-control guard is missing or not compile-scoped")
+    # Keep the upstream rustdesk:// registration separate from the
+    # cognitivaremote:// handler; the SaaS currently opens only RustDesk.
+    # Source markers are an integration guard, not proof of runtime routing.
+    if not (
+        'Key="$(var.ProductLower)"' in regs_wxs
+        and 'Key="$(var.ProductLower)\\\\shell\\\\open\\\\command"' in regs_wxs
+        and 'Name="URL Protocol"' in regs_wxs
+        and 'ProductLower="{args.app_name.lower()}"' in preprocess
+        and '::FindWindowW(getWindowClassName(), app_name.c_str())' in native
+        and 'DispatchToUniLinksDesktop(hwnd);' in native
+    ):
+        problems.append("Cognitiva and RustDesk URI protocol identities are not independent")
     # Service dispatcher and MSI service installer MUST agree on one distinct
     # product-specific service identity. A display-only rename does not count.
     if not (
