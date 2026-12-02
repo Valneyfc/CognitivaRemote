@@ -4203,7 +4203,7 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
             let recovery_record = if let Some(recovery_path) = persistent_recovery_path.as_ref() {
                 let safe_path = installer_shell::path_for_cmd_environment(recovery_path)?;
                 format!(
-                    "reg add {subkey} /f /v UpdateRecoveryPath /t REG_SZ /d \\"{safe_path}\\" || exit /b 31"
+                    "reg add {subkey} /f /v UpdateRecoveryPath /t REG_SZ /d \"{safe_path}\" || exit /b 31"
                 )
             } else if get_reg_of(&subkey, "UpdatePending").is_empty() {
                 "reg delete {subkey} /v UpdateRecoveryPath /f > nul 2>&1".to_owned()
