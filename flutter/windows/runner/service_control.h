@@ -22,6 +22,8 @@ namespace service_control {
 
 using ServiceHandle = std::unique_ptr<std::remove_pointer_t<SC_HANDLE>,
                                       decltype(&CloseServiceHandle)>;
+using FileHandle = std::unique_ptr<std::remove_pointer_t<HANDLE>,
+                                   decltype(&CloseHandle)>;
 constexpr DWORD kStopTimeoutMilliseconds = 30000;
 constexpr DWORD kPollIntervalMilliseconds = 100;
 
@@ -227,11 +229,36 @@ inline bool IsApprovedCognitivaTrustSigner(HANDLE state) {
          IsApprovedCognitivaSigner(sha256, size);
 }
 
+// Open the exact candidate file without write/delete sharing and keep this
+// handle alive until the read-only SCM inspection has completed. This reduces
+// path-replacement races but is not a full NTFS ownership guarantee.
+inline DWORD OpenCognitivaInspectionFile(const wchar_t* path,
+                                        FileHandle& file) {
+  HANDLE handle = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr,
+                              OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT,
+                              nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    return GetLastError();
+  }
+  file.reset(handle);
+  BY_HANDLE_FILE_INFORMATION information{};
+  if (!GetFileInformationByHandle(file.get(), &information)) {
+    return GetLastError();
+  }
+  if ((information.dwFileAttributes &
+       (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+    return ERROR_ACCESS_DENIED;
+  }
+  return ERROR_SUCCESS;
+}
+
 // Offline/revocation-provider failures are denied rather than bypassed.
-inline DWORD VerifyCognitivaAuthenticode(const wchar_t* path) {
+inline DWORD VerifyCognitivaAuthenticode(const wchar_t* path,
+                                         HANDLE file_handle) {
   WINTRUST_FILE_INFO file{};
   file.cbStruct = sizeof(file);
   file.pcwszFilePath = path;
+  file.hFile = file_handle;
 
   WINTRUST_DATA trust{};
   trust.cbStruct = sizeof(trust);
@@ -274,8 +301,13 @@ inline DWORD InspectCognitivaService(const wchar_t* name,
   if (verified_file != ERROR_SUCCESS) {
     return verified_file;
   }
+  FileHandle file(nullptr, CloseHandle);
+  const DWORD opened = OpenCognitivaInspectionFile(expected_executable, file);
+  if (opened != ERROR_SUCCESS) {
+    return opened;
+  }
   const DWORD verified_signature =
-      VerifyCognitivaAuthenticode(expected_executable);
+      VerifyCognitivaAuthenticode(expected_executable, file.get());
   if (verified_signature != ERROR_SUCCESS) {
     return verified_signature;
   }
