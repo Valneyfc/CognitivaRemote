@@ -110,7 +110,7 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         command = windows[start:end]
         self.assertIn('operation == "remove"', command)
         self.assertIn('app_name == "CognitivaRemote"', command)
-        self.assertIn('format!(" \\"{exe}\\"")', command)
+        self.assertIn(r'format!(" \"{exe}\"")', command)
         self.assertIn(
             "Cannot control Cognitiva service from a different executable", command
         )
