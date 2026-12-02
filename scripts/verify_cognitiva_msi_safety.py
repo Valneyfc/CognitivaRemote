@@ -150,6 +150,23 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva update auxiliary EXE and broker targets are not preflighted")
 
+    # An invalid payload or denied UAC prompt must not terminate Cognitiva
+    # windows. Process shutdown is performed only in the elevated BAT.
+    update_start = windows.find("pub fn update_me(debug: bool) -> ResultType<()> {")
+    update_end = windows.find("fn normalize_msi_product_code(", update_start)
+    update_body = windows[update_start:update_end] if update_end > update_start >= 0 else ""
+    staging_index = update_body.find('Some(installer_files::ProtectedInstallFile::new(&staging_path, &bytes)?)')
+    kill_guard_index = update_body.find('if !(cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote")')
+    elevated_kill_index = update_body.find('taskkill /F /IM {app_name}.exe{filter}')
+    if not (
+        staging_index >= 0
+        and kill_guard_index > staging_index
+        and elevated_kill_index > kill_guard_index
+        and 'kill_process_by_pids(&app_exe_name, main_window_pids)?;' in update_body[kill_guard_index:elevated_kill_index]
+        and 'kill_process_by_pids(&app_exe_name, tray_pids)?;' in update_body[kill_guard_index:elevated_kill_index]
+    ):
+        problems.append("Cognitiva updater shuts down UI before staging and elevation")
+
     # The EXE updater must stage a NEW manifest, copy it after payload files
     # and only then write version metadata. MSI upgrades remain a separate path.
     update_start = windows.find("pub fn update_me(debug: bool) -> ResultType<()> {")
