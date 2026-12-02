@@ -486,3 +486,13 @@ O fluxo `update_me()` tenta criar esse par persistente apenas em uma nova atuali
 **Limites fundamentais:** o backup persistente cobre **apenas EXE e manifesto**, não o conjunto de bibliotecas e arquivos distribuídos. Não é um rollback completo e não é usado automaticamente para restauração. O repositório usa staging protegido por ACL, mas ainda não implementa substituição segura baseada em handles, não resolve corridas TOCTOU ou comprometimento por administrador, e não dispõe de política de retenção/limpeza dos arquivos persistidos. Podem restar diretórios de recuperação órfãos em falhas ou após atualizações concluídas; limpeza automática não está habilitada. A criação de cópias também pode falhar se o EXE estiver em uso. **Nenhuma compilação, teste de execução, homologação ou publicação foi realizada**; tudo permanece pendente.
 
 - 2026-12-01: criado armazenamento persistente e restrito de cópias SHA-256 verificadas do executável e manifesto anteriores, com diagnóstico de leitura após interrupção.
+
+## Auditoria Windows — distinção entre verificação estática e autorização de publicação (2026-12-02)
+
+Revisado `scripts/audit_cognitiva_windows_identity.py` na branch `feature/branding`. A auditoria anterior poderia considerar uma identidade independente simplesmente porque uma chamada antiga não aparecia no arquivo, ou porque um marcador textual existia, sem demonstrar correspondência entre o serviço do núcleo e o serviço MSI.
+
+O diagnóstico foi reforçado para ler explicitamente as definições de CMake/runner, serviço Rust, MSI e Registro, perfil de compilação, bloqueio do atualizador original e script de segurança do MSI. Fontes ausentes ou ilegíveis agora geram bloqueios explícitos no relatório JSON, sem publicar caminhos absolutos da máquina no diagnóstico. A chave `static_checks_passed` representa apenas o estado dos marcadores de código.
+
+**A chave `release_ready` permanece `false` por política**, mesmo se todos os marcadores estáticos passarem, pois não houve comprovação de compilação, funcionamento do instalador, assinatura, coexistência, atualização ou desinstalação no Windows. O comando retorna erro enquanto a distribuição não estiver homologada; não oferece flag para ignorar essa restrição. O auditor não altera programas instalados.
+
+Adicionado `scripts/test_audit_cognitiva_windows_identity.py` (unittest) com cobertura de fontes ausentes, falsa aprovação por branding somente visual e impossibilidade de autorizar publicação a partir de marcadores textuais. **Os testes, a compilação, o instalador e a homologação não foram executados nesta etapa.** Esta correção não resolve os riscos de TOCTOU, rollback do atualizador, assinatura de pacotes nem os demais bloqueios de distribuição documentados.
