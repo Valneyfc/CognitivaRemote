@@ -22,6 +22,22 @@ SPEC.loader.exec_module(audit)
 
 
 class CognitivaWindowsIdentityAuditTest(unittest.TestCase):
+    def test_branded_windows_build_requires_fresh_rust_core(self):
+        source = (AUDIT_PATH.parents[1] / "build.py").read_text(encoding="utf-8")
+        begin = source.index("    if windows and os.environ.get('COGNITIVA_REMOTE_BUILD') == '1':", source.index("def main():"))
+        end = source.index("    if os.path.exists(exe_path):", begin)
+        guard = source[begin:end]
+        self.assertIn("args.flutter and args.portable and args.skip_portable_pack", guard)
+        self.assertIn("if args.skip_cargo:", guard)
+        self.assertIn(
+            "COGNITIVA_REMOTE_BUILD=1 forbids --skip-cargo:", guard,
+        )
+        self.assertIn("a fresh Cognitiva Rust core is required", guard)
+        self.assertLess(
+            source.index("if args.skip_cargo:", begin),
+            source.index("if os.path.exists(exe_path):", begin),
+        )
+
     def test_branded_updater_rejects_manual_and_final_install_paths(self):
         updater = (AUDIT_PATH.parents[1] / "src/updater.rs").read_text(
             encoding="utf-8"
