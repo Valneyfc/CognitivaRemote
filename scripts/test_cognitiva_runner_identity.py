@@ -55,6 +55,21 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
             cmake,
         )
 
+    def test_service_control_identity_guard_is_enabled_only_for_branded_build(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            "#if defined(COGNITIVA_REMOTE_DISTRIBUTION) && COGNITIVA_REMOTE_DISTRIBUTION",
+            header,
+        )
+        self.assertIn('if (_wcsicmp(args[3], L"CognitivaRemote") != 0)', header)
+        self.assertIn('IsCognitivaExecutablePath(args[4])', header)
+        self.assertNotIn(
+            "#if defined(COGNITIVA_REMOTE_DISTRIBUTION)\\n  return true;",
+            header,
+        )
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
