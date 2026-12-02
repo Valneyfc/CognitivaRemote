@@ -22,6 +22,32 @@ SPEC.loader.exec_module(audit)
 
 
 class CognitivaWindowsIdentityAuditTest(unittest.TestCase):
+    def test_branded_updater_rejects_manual_and_final_install_paths(self):
+        updater = (AUDIT_PATH.parents[1] / "src/updater.rs").read_text(
+            encoding="utf-8"
+        )
+        manual = updater.split("pub fn manually_check_update()", 1)[1].split(
+            "pub fn stop_auto_update()", 1
+        )[0]
+        launcher = updater.split("fn update_new_version(", 1)[1].split(
+            "log::debug!(", 1
+        )[0]
+        for source in (manual, launcher):
+            self.assertIn('feature = "cognitiva-remote"', source)
+            self.assertIn('crate::get_app_name() == "CognitivaRemote"', source)
+        self.assertIn(
+            'bail!("Cognitiva Remote update channel is not configured")',
+            manual,
+        )
+        self.assertLess(
+            manual.index("bail!("),
+            manual.index("sender.send(UpdateMsg::CheckUpdate)?;"),
+        )
+        self.assertIn("remove_update_file(file_path);", launcher)
+        self.assertIn("return;", launcher)
+        self.assertNotIn("update_me_msi(", launcher)
+        self.assertNotIn("launch_privileged_process(", launcher)
+
     def test_missing_source_files_fail_closed_without_leaking_local_path(self):
         with tempfile.TemporaryDirectory() as temporary:
             report = audit.scan(Path(temporary))
