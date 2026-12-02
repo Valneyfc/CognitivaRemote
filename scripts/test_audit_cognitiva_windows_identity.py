@@ -31,6 +31,37 @@ class CognitivaWindowsIdentityAuditTest(unittest.TestCase):
         self.assertIn("source_unavailable:src/platform/windows.rs", report["blocking"])
         self.assertNotIn(temporary, str(report))
 
+    def test_source_symlink_is_reported_unavailable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            outside = root / "outside.txt"
+            outside.write_text('set(BINARY_NAME "CognitivaRemote")', encoding="utf-8")
+            source = root / audit.SOURCES["cmake"]
+            source.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                source.symlink_to(outside)
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"Symlink creation unavailable: {type(error).__name__}")
+            report = audit.scan(root)
+        self.assertIn(audit.SOURCES["cmake"], report["unavailable_sources"])
+        self.assertFalse(report["checks"]["distinct_executable"])
+        self.assertFalse(report["static_checks_passed"])
+        self.assertFalse(report["release_ready"])
+
+    def test_oversized_source_is_not_examined(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / audit.SOURCES["cmake"]
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(
+                b'set(BINARY_NAME "CognitivaRemote")\\n'
+                + b' ' * audit.MAX_SOURCE_BYTES
+            )
+            report = audit.scan(root)
+        self.assertIn(audit.SOURCES["cmake"], report["unavailable_sources"])
+        self.assertFalse(report["checks"]["distinct_executable"])
+        self.assertFalse(report["release_ready"])
+
     def test_only_display_name_does_not_establish_independent_service(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
