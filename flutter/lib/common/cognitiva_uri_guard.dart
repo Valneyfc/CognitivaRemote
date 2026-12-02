@@ -27,27 +27,15 @@ bool isAllowedCognitivaConnectionUri(Uri uri) {
     return false;
   }
 
-  // Accept only the canonical query encoding produced by RemoteSuporte.
-  // Decoded queryParametersAll alone also accepts encoded parameter names,
-  // empty trailing parameters and alternate spellings of the same link.
-  if (!RegExp(r'^key=(?:[A-Za-z0-9_.~!*\-]|%[0-9A-Fa-f]{2})+
-  if (params.length != 1 || !params.containsKey('key')) {
-    return false;
-  }
-  final keys = params['key'];
-  if (keys == null || keys.length != 1) {
-    return false;
-  }
-  final key = keys.single;
-  return RegExp(r'^[A-Za-z0-9+/_=-]{1,1024}$').hasMatch(key);
-}
-)
-      .hasMatch(uri.query)) {
+  // Only the canonical query spelling emitted by the SaaS is accepted.
+  // Decoded parameters alone admit alternate encodings and empty separators.
+  final canonicalQuery =
+      RegExp(r'^key=(?:[A-Za-z0-9_.~!*\-]|%[0-9A-Fa-f]{2})+$');
+  if (!canonicalQuery.hasMatch(uri.query)) {
     return false;
   }
 
-  // One public-key argument, no passwords, server configuration, relay
-  // switches or other unexpected options in browser-supplied links.
+  // A single public-key argument; no passwords or privileged options.
   final params = uri.queryParametersAll;
   if (params.length != 1 || !params.containsKey('key')) {
     return false;
