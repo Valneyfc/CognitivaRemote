@@ -506,3 +506,11 @@ O pré-processador agora usa um modelo base inalterável por invocação (`BASE_
 O verificador `scripts/verify_cognitiva_msi_safety.py` ganhou uma checagem estática obrigatória da seleção por produto; `scripts/test_cognitiva_msi_arp.py` contém casos fonte para metadados Cognitiva, preservação do upstream, isolamento de chamadas e demais clientes. **Testes não executados.**
 
 Esta alteração **não modifica autoria, Copyright, licença AGPL-3.0, atribuição de terceiros, identidade de assinatura nem o produto RustDesk original**. Não resolve os bloqueios de coexistência, atualização e segurança, nem autoriza gerar/instalar/distribuir o MSI. Homologação do instalador Windows permanece pendente.
+
+## Windows MSI — restrição de propriedades de desinstalação e suporte (2026-12-02)
+
+Avaliadas as propriedades ARP do Windows em `res/msi/preprocess.py`, o fragmento `Package/Fragments/AddRemoveProperties.wxs` e o registro do produto. O argumento `--custom-arp` permitia incluir propriedades de instalador não relacionadas à identificação comercial. O perfil técnico `CognitivaRemote` agora valida esse objeto **antes de alterar os arquivos WiX**: só aceita as propriedades informativas explícitas (`ARPCOMMENTS`, `ARPCONTACT`, `ARPHELPLINK`, `ARPREADME`, `ARPURLINFOABOUT` e `ARPURLUPDATEINFO`), com nomes de campos correspondentes, valores de texto delimitados e sem caracteres de controle/expressões de expansão MSI. Os links de contato, ajuda e fonte definidos para Cognitiva não podem ser substituídos por links de outro produto.
+
+Valores que poderiam ocultar o programa ou restringir a remoção, como `ARPSYSTEMCOMPONENT` e `ARPNOREMOVE`, bem como chaves arbitrárias de estado no Registro, são rejeitados nesse perfil. O tratamento anterior para RustDesk OSS e outros clientes personalizados permanece inalterado. A validação não altera credenciais, serviços, Registro ou políticas do Windows durante a edição do código.
+
+Atualizado `scripts/verify_cognitiva_msi_safety.py` para exigir a proteção, e adicionados dois casos de regressão em `scripts/test_cognitiva_msi_arp.py`, abrangendo rejeições e propriedades informativas permitidas. **Testes, build e instalador não executados.** A verificação é estática, não resolve assinatura, coexistência ou desinstalação e **não autoriza distribuir o MSI**.
