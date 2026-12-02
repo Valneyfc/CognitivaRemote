@@ -544,3 +544,9 @@ Criado `flutter/lib/common/cognitiva_uri_guard.dart` com `isAllowedCognitivaConn
 O tratamento padrão de outras distribuições do RustDesk é preservado. Chamadas internas e argumentos administrativos existentes não foram reescritos por este filtro de URI, e a aplicação continua exigindo autenticação/autorização e consentimento segundo os mecanismos existentes. O filtro não confirma se um dispositivo remoto está acessível nem configura automaticamente o servidor do usuário.
 
 Adicionado `flutter/test/cognitiva_uri_guard_test.dart` para casos permitidos e rejeitados e reforçado `scripts/check_cognitiva_uri_contract.py` para verificar a presença do filtro no ponto de entrada. **Testes não executados; build Flutter/Windows, instalador e homologação pendentes.** O SaaS em produção continua gerando `rustdesk://`; a opção Cognitiva somente deverá ser habilitada após homologação do binário e de sua associação no Windows.
+
+## Auditoria Windows — fontes verificadas sem redirecionamentos (2026-12-02)
+
+O pré-flight de identidade `scripts/audit_cognitiva_windows_identity.py` agora rejeita arquivos-fonte ou diretórios intermediários que sejam links simbólicos, fontes não regulares, fontes ausentes e arquivos acima de 2 MiB. As leituras são limitadas e arquivos rejeitados entram em `source_unavailable`, mantendo `static_checks_passed=false` e `release_ready=false`. O relatório não inclui caminhos absolutos do host.
+
+Foram adicionados testes de regressão para links simbólicos e fontes excessivamente grandes em `scripts/test_audit_cognitiva_windows_identity.py`, **sem execução nesta etapa**. A checagem continua sendo estática e não elimina possíveis corridas de troca de arquivo (TOCTOU) durante a leitura, nem substitui a homologação do instalador, serviço, coexistência, atualização, assinatura e desinstalação no Windows. **Distribuição continua bloqueada.**
