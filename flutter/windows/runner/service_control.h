@@ -530,6 +530,60 @@ inline DWORD InspectCognitivaService(const wchar_t* name,
   return VerifyStableCognitivaServiceSecurity(service.get());
 }
 
+// Read-only recovery snapshot. A single SCM status query cannot establish
+// that a transition is stuck; it only reports its current observable state.
+inline const wchar_t* CognitivaRecoveryStateLabel(DWORD state) {
+  switch (state) {
+    case SERVICE_STOPPED: return L"stopped";
+    case SERVICE_START_PENDING: return L"start_pending";
+    case SERVICE_STOP_PENDING: return L"stop_pending";
+    case SERVICE_RUNNING: return L"running";
+    case SERVICE_CONTINUE_PENDING: return L"continue_pending";
+    case SERVICE_PAUSE_PENDING: return L"pause_pending";
+    case SERVICE_PAUSED: return L"paused";
+    default: return L"unknown";
+  }
+}
+
+inline DWORD InspectCognitivaRecovery(const wchar_t* name,
+                                     const wchar_t* executable) {
+  // Reuse the strict file, publisher, configuration and DACL preflight before
+  // reading operational state. Missing service is not considered success.
+  const DWORD trusted = InspectCognitivaService(name, executable, false);
+  if (trusted != ERROR_SUCCESS) return trusted;
+  ServiceHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT),
+                        CloseServiceHandle);
+  if (!manager) return GetLastError();
+  ServiceHandle service(OpenServiceW(manager.get(), name,
+                                    SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS |
+                                        READ_CONTROL), CloseServiceHandle);
+  if (!service) return GetLastError();
+  const std::wstring expected =
+      L"\\\"" + std::wstring(executable) + L"\\\" --service";
+  const DWORD verified = VerifyStableCognitivaServiceConfig(service.get(), expected);
+  if (verified != ERROR_SUCCESS) return verified;
+  const DWORD secured = VerifyStableCognitivaServiceSecurity(service.get());
+  if (secured != ERROR_SUCCESS) return secured;
+  SERVICE_STATUS_PROCESS state{};
+  DWORD needed = 0;
+  if (!QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
+                            reinterpret_cast<BYTE*>(&state), sizeof(state),
+                            &needed)) {
+    return GetLastError();
+  }
+  const wchar_t* label = CognitivaRecoveryStateLabel(state.dwCurrentState);
+  const bool pending = state.dwCurrentState == SERVICE_START_PENDING ||
+      state.dwCurrentState == SERVICE_STOP_PENDING ||
+      state.dwCurrentState == SERVICE_CONTINUE_PENDING ||
+      state.dwCurrentState == SERVICE_PAUSE_PENDING;
+  std::fwprintf(stderr,
+                L"COGNITIVA_RECOVERY version=1 state=%ls action=%ls "
+                L"checkpoint=%lu wait_hint_ms=%lu\\n",
+                label, pending ? L"observe_or_review" : L"manual_review",
+                state.dwCheckPoint, state.dwWaitHint);
+  return ERROR_SUCCESS;
+}
+
 // Fixed stage identifiers only: never log executable paths, account names,
 // command arguments, certificate data or authentication material.
 // Categories are advisory, not automatic retry or remediation. Unrecognized
@@ -907,6 +961,10 @@ inline DWORD RunCommand(int count, wchar_t** args) {
   }
   const std::wstring_view operation(args[2]);
   if (IsCognitivaRunner() && count == kInstallArgumentCount &&
+      operation == L"inspect-recovery") {
+    return InspectCognitivaRecovery(args[3], args[4]);
+  }
+  if (IsCognitivaRunner() && count == kInstallArgumentCount &&
       (operation == L"inspect-for-install" ||
        operation == L"inspect-for-removal")) {
     // No writes: MSI may use this for a future preflight, never as a
@@ -938,6 +996,7 @@ inline const wchar_t* CognitivaServiceOperationLabel(int count,
   const std::wstring_view operation(args[2]);
   if (operation == L"inspect-for-install") return L"inspect_install";
   if (operation == L"inspect-for-removal") return L"inspect_removal";
+  if (operation == L"inspect-recovery") return L"inspect_recovery";
   if (operation == L"create-service-with-rollback") return L"create_rollback";
   if (operation == L"create-service") return L"create";
   if (operation == L"remove") return L"remove";
