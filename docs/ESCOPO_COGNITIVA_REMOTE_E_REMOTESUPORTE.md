@@ -101,3 +101,9 @@ Na revisão da interface Flutter foi identificada uma inconsistência concreta: 
 Atualizada verificação estática em `scripts/test_cognitiva_uri_contract.py`. Fonte gravada e relida; testes Dart/Python, compilação Flutter/Windows, inspeção visual e homologação ainda não executados. A correção não altera sessões remotas, segurança, servidores, instaladores ou comportamento operacional de serviços.
 
 **Fechamento funcional restante:** revisar títulos e links de outras telas Flutter/nativas, validação real dos links URI/servidores por assinante e concluir lacunas de código do instalador/atualizador antes da fase de build/testes. Não há percentual honesto de conclusão sem executar a validação integrada.
+
+## Etapa P0 — aviso de servidor público limitado ao contexto correto (2026-12-02)
+
+Na página de conexão Flutter `flutter/lib/desktop/pages/connection_page.dart`, o aviso de orientação sobre servidor público agora inicia oculto (`_svcIsUsingPublicServer = false.obs`) e só aparece depois de o cliente reportar servidor público em `bind.mainIsUsingPublicServer()`, com estado de serviço `SvcStatus.ready`, serviço não parado e cliente não personalizado (`!bind.isCustomClient()`). A configuração de servidores próprios HBBS/HBBR permanece intacta e não é inferida a partir da tela. A orientação comercial ainda respeita a identidade Cognitiva/RustDesk. Isso corrige a exibição indevida do aviso em clientes customizados e antes da primeira atualização de estado, sem modificar conectividade ou autorização.
+
+Adicionada verificação estática em `scripts/test_cognitiva_uri_contract.py`. Alterações gravadas e relidas no GitHub; testes Dart/Python, compilação, validação de servidor real e homologação não executados. Ações MSI Cognitiva permanecem desligadas (`Condition="0"`). O próximo P0 é inspecionar os demais controles de servidor/telas e corrigir inconsistências funcionais específicas, evitando ampliar o escopo sem critérios de conclusão.
