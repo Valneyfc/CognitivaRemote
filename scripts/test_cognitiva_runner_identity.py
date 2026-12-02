@@ -223,6 +223,37 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertIn('MATCHES "^[0-9A-Fa-f]+$"', cmake)
         self.assertIn("rotation requires an approved primary pin", cmake)
 
+    def test_msi_inspection_holds_verified_executable_handle(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        open_start = header.index("inline DWORD OpenCognitivaInspectionFile(")
+        verify_start = header.index("inline DWORD VerifyCognitivaAuthenticode(", open_start)
+        inspect_start = header.index("inline DWORD InspectCognitivaService(", verify_start)
+        remove_start = header.index("inline DWORD RemoveService(", inspect_start)
+        open_body = header[open_start:verify_start]
+        verify_body = header[verify_start:inspect_start]
+        inspect_body = header[inspect_start:remove_start]
+        self.assertIn("CreateFileW(path, GENERIC_READ, FILE_SHARE_READ", open_body)
+        self.assertIn("FILE_FLAG_OPEN_REPARSE_POINT", open_body)
+        self.assertIn("INVALID_HANDLE_VALUE", open_body)
+        self.assertIn("GetFileInformationByHandle(file.get()", open_body)
+        self.assertIn("FILE_ATTRIBUTE_REPARSE_POINT", open_body)
+        self.assertIn("file.hFile = file_handle;", verify_body)
+        self.assertIn("FileHandle file(nullptr, CloseHandle);", inspect_body)
+        self.assertLess(
+            inspect_body.index("OpenCognitivaInspectionFile("),
+            inspect_body.index("VerifyCognitivaAuthenticode("),
+        )
+        self.assertLess(
+            inspect_body.index("VerifyCognitivaAuthenticode("),
+            inspect_body.index("OpenSCManagerW("),
+        )
+        self.assertIn(
+            "VerifyCognitivaAuthenticode(expected_executable, file.get())",
+            inspect_body,
+        )
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
