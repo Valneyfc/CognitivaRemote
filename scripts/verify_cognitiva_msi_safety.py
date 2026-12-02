@@ -717,6 +717,20 @@ def blockers(root: Path) -> list[str]:
     )):
         problems.append("Cognitiva read-only MSI service preflight is missing")
 
+    # The MSI probe must inspect the running EXE, not an arbitrary filename
+    # supplied by a package action or a redirected filesystem ancestor.
+    if not all(marker in service_control for marker in (
+        'inline DWORD VerifyCognitivaInspectionExecutable(',
+        'GetModuleFileNameW(nullptr, module_path.data()',
+        '_wcsicmp(module_path.data(), path) != 0',
+        'GetFileAttributesW(current.c_str())',
+        'FILE_ATTRIBUTE_REPARSE_POINT',
+        'FILE_ATTRIBUTE_DIRECTORY',
+        'part == L".."',
+        'VerifyCognitivaInspectionExecutable(expected_executable)',
+    )):
+        problems.append("Cognitiva MSI executable inspection path guard is missing")
+
     # Keep the upstream rustdesk:// registration separate from the
     # cognitivaremote:// handler; the SaaS currently opens only RustDesk.
     # Source markers are an integration guard, not proof of runtime routing.
