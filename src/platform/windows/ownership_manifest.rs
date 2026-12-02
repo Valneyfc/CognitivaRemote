@@ -493,6 +493,39 @@ pub(super) fn diagnose_partial_update(root: &Path) -> ResultType<RecoveryDiagnos
     Ok(diagnosis)
 }
 
+/// Digest of a fully verified installed baseline, including manifest contents.
+/// The returned digest only identifies this particular on-disk snapshot.
+/// It is not a signature and cannot establish ownership or authorise deletion.
+pub(super) fn verified_installed_baseline_digest(root: &Path) -> ResultType<String> {
+    verify_installed_payload(root)?;
+    let manifest_path = root.join(MANIFEST_FILE);
+    check_regular_ancestors(&manifest_path, root)?;
+    let info = fs::symlink_metadata(&manifest_path)?;
+    if !info.is_file()
+        || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || info.len() > 32 * 1024 * 1024
+    {
+        bail!("Cognitiva baseline manifest changed or is unsafe");
+    }
+    let mut file = File::open(&manifest_path)?;
+    let mut hash = Sha256::new();
+    let mut bytes = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 { break; }
+        bytes += read as u64;
+        if bytes > 32 * 1024 * 1024 {
+            bail!("Cognitiva baseline manifest exceeded size limit");
+        }
+        hash.update(&buffer[..read]);
+    }
+    if bytes != info.len() {
+        bail!("Cognitiva baseline manifest changed during inspection");
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
 fn check_regular_ancestors(path: &Path, root: &Path) -> ResultType<()> {
     if !path.starts_with(root) {
         bail!("Cognitiva manifest path escapes the installation directory");
