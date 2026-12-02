@@ -446,3 +446,13 @@ O diagnóstico apresenta apenas totais de arquivos esperados, verificados, ausen
 **Recuperação:** a ferramenta já permite uma nova tentativa de atualização com pacote verificado mantendo `UpdatePending=1`; a inspeção fornece subsídios para identificar cópia parcial, mas **não implementa restauração automática ou rollback**. O manifesto de origem não prova propriedade de arquivos residuais, e verificações por caminho não impedem corridas de substituição (TOCTOU). Os logs não equivalem a homologação. Compilação, testes e homologação continuam pendentes.
 
 - 2026-12-01: diagnóstico limitado e somente de leitura de conteúdo parcial, acionado na inicialização de atualizações incompletas.
+
+## Windows EXE: retomada limitada da instalação anterior após falha da cópia
+
+A etapa de recuperação adicionou `verified_installed_baseline_digest()` ao módulo `src/platform/windows/ownership_manifest.rs`. A função só gera um identificador SHA-256 do manifesto depois de conferir todos os arquivos de destino contra seus tamanhos e hashes. Antes de uma atualização Cognitiva que não tem `UpdatePending`, `update_me()` tenta registrar esse identificador da instalação íntegra. Instalações legadas sem manifesto válido ainda podem receber atualização, mas **não qualificam** para retomada automática em caso de falha.
+
+Se a primeira execução elevada falhar, inclusive por divergência na conferência SHA-256 pós-cópia, a rotina verifica novamente todos os arquivos instalados e exige que o manifesto ainda tenha o mesmo digest de antes. **Somente se toda a instalação anterior permanecer idêntica**, tenta reativar o serviço Cognitiva que estava ativo antes; a guarda da interface pode então restaurar as sessões anteriores. Uma falha de serviço ou uma diferença de conteúdo bloqueia a retomada automática. O erro original continua sendo retornado, e `UpdatePending` não é apagado nessa recuperação limitada.
+
+Esta implementação **não restaura arquivos alterados** e **não é rollback transacional**. Também não resolve a interrupção durante a segunda etapa de gravação de metadados nem substituições concorrentes de caminhos (TOCTOU). A possibilidade de recuperação só existe se o pacote antigo estiver completamente íntegro; para uma instalação parcialmente substituída, é necessária uma atualização de reparação verificada. A auditoria estática foi atualizada; compilação, testes no Windows e homologação permanecem pendentes.
+
+- 2026-12-01: introduzida a verificação da linha de base anterior e a retomada restrita do serviço após falha, sem autorizar exclusões nem limpar o marcador de atualização.
