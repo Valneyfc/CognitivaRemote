@@ -2596,6 +2596,19 @@ fn inspect_cognitiva_pending_update() {
             log::error!(
                 "Cognitiva Remote pending update payload is not verified; do not consider the update complete: {err}"
             );
+            // Do not treat the manifest as deletion authority. A bounded
+            // read-only report identifies whether retrying a verified update
+            // is required; no files or registry entries are modified here.
+            match ownership_manifest::diagnose_partial_update(std::path::Path::new(&path)) {
+                Ok(summary) => log::warn!(
+                    "Cognitiva Remote recovery diagnosis: expected={}, verified={}, missing={}, mismatched={}, unreadable={}; only a new verified update can repair the payload",
+                    summary.expected, summary.verified, summary.missing,
+                    summary.mismatched, summary.unreadable
+                ),
+                Err(diagnostic_error) => log::error!(
+                    "Cognitiva Remote recovery diagnosis was rejected: {diagnostic_error}"
+                ),
+            }
         }
     }
 }
