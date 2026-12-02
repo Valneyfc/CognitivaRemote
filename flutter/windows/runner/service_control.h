@@ -56,33 +56,6 @@ inline DWORD StopService(SC_HANDLE service) {
   return ERROR_SUCCESS;
 }
 
-inline DWORD RemoveService(const wchar_t* name) {
-  ServiceHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT),
-                        CloseServiceHandle);
-  if (!manager) {
-    return GetLastError();
-  }
-  ServiceHandle service(
-      OpenServiceW(manager.get(), name,
-                   SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE),
-      CloseServiceHandle);
-  if (!service) {
-    const DWORD error = GetLastError();
-    return error == ERROR_SERVICE_DOES_NOT_EXIST ? ERROR_SUCCESS : error;
-  }
-  const DWORD stopped = StopService(service.get());
-  if (stopped != ERROR_SUCCESS) {
-    // The uninstall script must still reach its taskkill cleanup.
-    std::fwprintf(stderr,
-                  L"Service did not stop cleanly: Windows error %lu\n", stopped);
-  }
-  if (DeleteService(service.get())) {
-    return ERROR_SUCCESS;
-  }
-  const DWORD error = GetLastError();
-  return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS : error;
-}
-
 // Only a registration with the exact expected executable and service switch
 // may be reused by the Cognitiva distribution. Never start an unrelated
 // service just because it has the requested service name. This checks the
@@ -110,6 +83,49 @@ inline DWORD VerifyExistingServiceBinaryPath(SC_HANDLE service,
     return ERROR_ACCESS_DENIED;
   }
   return ERROR_SUCCESS;
+}
+
+inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executable,
+                           bool verify_existing) {
+  if (verify_existing && (!expected_executable || !*expected_executable ||
+                          wcschr(expected_executable, L'"'))) {
+    return ERROR_INVALID_PARAMETER;
+  }
+  const std::wstring expected_binary_path = verify_existing
+      ? L"\"" + std::wstring(expected_executable) + L"\" --service"
+      : std::wstring();
+  ServiceHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT),
+                        CloseServiceHandle);
+  if (!manager) {
+    return GetLastError();
+  }
+  ServiceHandle service(
+      OpenServiceW(manager.get(), name,
+                   SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE |
+                       (verify_existing ? SERVICE_QUERY_CONFIG : 0)),
+      CloseServiceHandle);
+  if (!service) {
+    const DWORD error = GetLastError();
+    return error == ERROR_SERVICE_DOES_NOT_EXIST ? ERROR_SUCCESS : error;
+  }
+  if (verify_existing) {
+    const DWORD verified = VerifyExistingServiceBinaryPath(
+        service.get(), expected_binary_path);
+    if (verified != ERROR_SUCCESS) {
+      return verified;
+    }
+  }
+  const DWORD stopped = StopService(service.get());
+  if (stopped != ERROR_SUCCESS) {
+    // The uninstall script must still reach its taskkill cleanup.
+    std::fwprintf(stderr,
+                  L"Service did not stop cleanly: Windows error %lu\n", stopped);
+  }
+  if (DeleteService(service.get())) {
+    return ERROR_SUCCESS;
+  }
+  const DWORD error = GetLastError();
+  return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS : error;
 }
 
 inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
@@ -193,6 +209,7 @@ inline bool IsCognitivaExecutablePath(const wchar_t* path) {
 
 inline DWORD RunCommand(int count, wchar_t** args) {
   constexpr int kRemoveArgumentCount = 4;
+  constexpr int kBrandedRemoveArgumentCount = 5;
   constexpr int kInstallArgumentCount = 5;
   if (count < kRemoveArgumentCount) {
     return ERROR_BAD_ARGUMENTS;
@@ -205,7 +222,9 @@ inline DWORD RunCommand(int count, wchar_t** args) {
       return ERROR_ACCESS_DENIED;
     }
     const bool is_install = count == kInstallArgumentCount;
-    if (is_install && !IsCognitivaExecutablePath(args[4])) {
+    if ((is_install || (std::wstring_view(args[2]) == L"remove" &&
+                        count == kBrandedRemoveArgumentCount)) &&
+        !IsCognitivaExecutablePath(args[4])) {
       return ERROR_ACCESS_DENIED;
     }
   }
@@ -216,8 +235,11 @@ inline DWORD RunCommand(int count, wchar_t** args) {
     return InstallService(args[3], args[4], rollback_on_failure,
                           IsCognitivaRunner());
   }
-  if (operation == L"remove" && count == kRemoveArgumentCount) {
-    return RemoveService(args[3]);
+  if (operation == L"remove" &&
+      count == (IsCognitivaRunner() ? kBrandedRemoveArgumentCount
+                                   : kRemoveArgumentCount)) {
+    return RemoveService(args[3], IsCognitivaRunner() ? args[4] : nullptr,
+                         IsCognitivaRunner());
   }
   return ERROR_BAD_ARGUMENTS;
 }
