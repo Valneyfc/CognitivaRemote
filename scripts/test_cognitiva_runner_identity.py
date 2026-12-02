@@ -501,6 +501,39 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertIn("if (result != ERROR_SUCCESS && !IsCognitivaRunner())", dispatch)
         self.assertIn("return result;", dispatch)
 
+    def test_partial_service_outcomes_dont_claim_completed_deletion(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("inline void CognitivaServicePartial(")
+        end = header.index("inline DWORD InstallService(", start)
+        helper = header[start:end]
+        self.assertIn("COGNITIVA_PARTIAL version=1 state=%ls windows_error=%lu", helper)
+        self.assertIn("bool* delete_attempted = nullptr", helper)
+        self.assertIn("if (delete_attempted) *delete_attempted = false;", helper)
+        self.assertLess(
+            helper.index("VerifyCognitivaMutableService(service, expected)"),
+            helper.index("if (delete_attempted) *delete_attempted = true;"),
+        )
+        self.assertLess(
+            helper.index("if (delete_attempted) *delete_attempted = true;"),
+            helper.index("DeleteService(service)"),
+        )
+        install = header[end:header.index("// This guard runs before", end)]
+        for state in (
+            "created_unverified", "rollback_delete_failed", "rollback_refused",
+            "rollback_requested", "created_start_failed", "reused_start_failed",
+        ):
+            self.assertIn('L"' + state + '"', install)
+        self.assertIn("CognitivaServicePartial(", install)
+        self.assertIn("&delete_attempted", install)
+        self.assertIn("if (rollback_error != ERROR_SUCCESS)", install)
+        self.assertIn("CognitivaServiceFailure(L\"install.rollback\", rollback_error)", install)
+        self.assertIn("if (verify_existing && error != ERROR_SERVICE_ALREADY_RUNNING", install)
+        self.assertIn("return error == ERROR_SERVICE_ALREADY_RUNNING ? ERROR_SUCCESS :", install)
+        self.assertNotIn("rollback_completed", install)
+        self.assertNotIn("rollback_succeeded", install)
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
