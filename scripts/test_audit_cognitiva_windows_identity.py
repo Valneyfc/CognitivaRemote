@@ -22,6 +22,40 @@ SPEC.loader.exec_module(audit)
 
 
 class CognitivaWindowsIdentityAuditTest(unittest.TestCase):
+    def test_windows_resources_are_scoped_to_distribution(self):
+        root = AUDIT_PATH.parents[1]
+        resource = (root / "flutter/windows/runner/Runner.rc").read_text(
+            encoding="utf-8"
+        )
+        cmake = (root / "flutter/windows/runner/CMakeLists.txt").read_text(
+            encoding="utf-8"
+        )
+        guard = (
+            "#if defined(COGNITIVA_REMOTE_DISTRIBUTION) && "
+            "COGNITIVA_REMOTE_DISTRIBUTION"
+        )
+        self.assertEqual(resource.count(guard), 2)
+        for value in (
+            'resources\\\\cognitiva_remote.ico',
+            'resources\\\\app_icon.ico',
+            'VALUE "InternalName", "CognitivaRemote"',
+            'VALUE "OriginalFilename", "CognitivaRemote.exe"',
+            'VALUE "ProductName", "Cognitiva Remote"',
+            'VALUE "OriginalFilename", "rustdesk.exe"',
+            'VALUE "ProductName", "RustDesk"',
+        ):
+            self.assertIn(value, resource)
+        self.assertIn(
+            'if(DEFINED ENV{COGNITIVA_REMOTE_BUILD}', cmake
+        )
+        self.assertLess(
+            cmake.index('if(DEFINED ENV{COGNITIVA_REMOTE_BUILD}'),
+            cmake.index("find_package(Python3 REQUIRED COMPONENTS Interpreter)"),
+        )
+        self.assertIn(
+            'COGNITIVA_REMOTE_DISTRIBUTION=1', cmake
+        )
+
     def test_preview_packager_requires_cognitiva_binary(self):
         preview = (
             AUDIT_PATH.parents[1] / "scripts/package_cognitiva_windows_preview.py"
