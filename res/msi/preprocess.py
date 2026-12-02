@@ -65,6 +65,55 @@ def default_arp_properties(app_name):
     return properties
 
 
+COGNITIVA_ALLOWED_ARP_PROPERTIES = {
+    "ARPCOMMENTS",
+    "ARPCONTACT",
+    "ARPHELPLINK",
+    "ARPREADME",
+    "ARPURLINFOABOUT",
+    "ARPURLUPDATEINFO",
+}
+
+
+def validate_cognitiva_custom_arp(custom_arp):
+    """Keep the branded installer visible and normally removable.
+
+    Only well-known informational Add/Remove Programs properties are allowed.
+    Never accept registry InstallState overrides for the standalone product.
+    """
+    if not isinstance(custom_arp, dict):
+        return False
+    for key, entry in custom_arp.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            return False
+        if set(entry) != {"msi", "v"}:
+            return False
+        if (key not in ("Comments", "Contact", "HelpLink", "ReadMe",
+                        "InfoAbout", "UpdateInfo")
+                or entry["msi"] not in COGNITIVA_ALLOWED_ARP_PROPERTIES):
+            return False
+        expected = {
+            "Comments": "ARPCOMMENTS",
+            "Contact": "ARPCONTACT",
+            "HelpLink": "ARPHELPLINK",
+            "ReadMe": "ARPREADME",
+            "InfoAbout": "ARPURLINFOABOUT",
+            "UpdateInfo": "ARPURLUPDATEINFO",
+        }[key]
+        if entry["msi"] != expected:
+            return False
+        value = entry["v"]
+        if (not isinstance(value, str) or not value.strip()
+                or len(value) > 1024 or any(ord(ch) < 32 for ch in value)
+                or any(ch in value for ch in ("[", "]", "<", ">"))):
+            return False
+        # Protect the standard Cognitiva support identity from an accidental
+        # upstream or third-party redirect in published MSI metadata.
+        if key in COGNITIVA_ARP_LINKS and value != COGNITIVA_ARP_LINKS[key]:
+            return False
+    return True
+
+
 def default_revision_version():
     return int(datetime.datetime.now().timestamp() / 60)
 
@@ -459,6 +508,9 @@ def gen_custom_ARPSYSTEMCOMPONENT(args, _dist_dir):
         for value in custom_arp.values()
     ):
         print("ARPSYSTEMCOMPONENT is not allowed; native MSI ARP registration must remain visible.")
+        return False
+    if args.app_name == "CognitivaRemote" and not validate_cognitiva_custom_arp(custom_arp):
+        print("Cognitiva MSI rejects unsafe or unrelated Add/Remove Programs properties.")
         return False
 
     # Reset in-process defaults before applying custom metadata, so a branded
