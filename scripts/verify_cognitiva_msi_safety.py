@@ -863,6 +863,34 @@ def blockers(root: Path) -> list[str]:
     )):
         problems.append("Cognitiva service error categories are missing or unsafe")
 
+    # Structured command result is a bounded, versioned diagnostic contract;
+    # it must not replace Win32 exit codes or authorize any MSI custom action.
+    outcome_start = service_control.find("inline const wchar_t* CognitivaServiceOperationLabel(")
+    outcome_end = service_control.find("inline std::optional<DWORD> HandleCommand(", outcome_start)
+    outcome_source = service_control[outcome_start:outcome_end] if outcome_start >= 0 and outcome_end > outcome_start else ""
+    command_handler = service_control[outcome_end:] if outcome_end >= 0 else ""
+    if not (
+        'COGNITIVA_RESULT version=1 operation=%ls status=%ls ' in outcome_source
+        and 'category=%ls windows_error=%lu' in outcome_source
+        and 'struct CognitivaServiceOutcome {' in outcome_source
+        and 'return {error, operation, L"success", L"none"};' in outcome_source
+        and 'return {error, operation, L"failure", CognitivaServiceFailureCategory(kind)};' in outcome_source
+        and all(f'return L"{item}";' in outcome_source for item in (
+            "inspect_install", "inspect_removal", "create_rollback",
+            "create", "remove", "invalid",
+        ))
+        and "const DWORD result = RunCommand(count, args);" in command_handler
+        and "EmitCognitivaServiceOutcome(MakeCognitivaServiceOutcome(" in command_handler
+        and "CognitivaServiceOperationLabel(count, args), result" in command_handler
+        and "if (result != ERROR_SUCCESS && !IsCognitivaRunner())" in command_handler
+        and "return result;" in command_handler
+        and not any(item in outcome_source for item in (
+            "GetCommandLineW(", "args[4]", "std::wstring(args[",
+            "CreateServiceW(", "DeleteService(",
+        ))
+    ):
+        problems.append("Cognitiva versioned service outcome contract missing or unsafe")
+
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
     if not all(marker in service_control for marker in (
