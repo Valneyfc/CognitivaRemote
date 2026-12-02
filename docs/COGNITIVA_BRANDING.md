@@ -496,3 +496,13 @@ O diagnóstico foi reforçado para ler explicitamente as definições de CMake/r
 **A chave `release_ready` permanece `false` por política**, mesmo se todos os marcadores estáticos passarem, pois não houve comprovação de compilação, funcionamento do instalador, assinatura, coexistência, atualização ou desinstalação no Windows. O comando retorna erro enquanto a distribuição não estiver homologada; não oferece flag para ignorar essa restrição. O auditor não altera programas instalados.
 
 Adicionado `scripts/test_audit_cognitiva_windows_identity.py` (unittest) com cobertura de fontes ausentes, falsa aprovação por branding somente visual e impossibilidade de autorizar publicação a partir de marcadores textuais. **Os testes, a compilação, o instalador e a homologação não foram executados nesta etapa.** Esta correção não resolve os riscos de TOCTOU, rollback do atualizador, assinatura de pacotes nem os demais bloqueios de distribuição documentados.
+
+## Windows MSI — metadados de suporte por produto (2026-12-02)
+
+Identificada lacuna de identidade comercial em `res/msi/preprocess.py`: o conjunto padrão de propriedades do Windows **Aplicativos instalados / Programas e Recursos** (`ARPCONTACT`, `ARPHELPLINK`, `ARPREADME`) apontava para links do projeto RustDesk mesmo sob `--app-name CognitivaRemote`. Isso não alterava o mecanismo de conexão, mas confundiria suporte e identificação do fornecedor ao usuário após uma eventual instalação.
+
+O pré-processador agora usa um modelo base inalterável por invocação (`BASE_ARP_PROPERTIES`) e seleciona valores exclusivos da Cognitiva Remote apenas quando o nome técnico é exatamente `CognitivaRemote`: portal de suporte `https://suporte.cognitivasoftware.com.br` para contato e ajuda, e `https://github.com/Valneyfc/CognitivaRemote` para leitura do código-fonte. O RustDesk original e outros clientes personalizados conservam seus padrões anteriores, salvo propriedades explicitamente recebidas por `--custom-arp`. O processamento limpa e reconstrói as propriedades antes de aplicar valores personalizados, impedindo contaminação entre invocações dentro do mesmo processo.
+
+O verificador `scripts/verify_cognitiva_msi_safety.py` ganhou uma checagem estática obrigatória da seleção por produto; `scripts/test_cognitiva_msi_arp.py` contém casos fonte para metadados Cognitiva, preservação do upstream, isolamento de chamadas e demais clientes. **Testes não executados.**
+
+Esta alteração **não modifica autoria, Copyright, licença AGPL-3.0, atribuição de terceiros, identidade de assinatura nem o produto RustDesk original**. Não resolve os bloqueios de coexistência, atualização e segurança, nem autoriza gerar/instalar/distribuir o MSI. Homologação do instalador Windows permanece pendente.
