@@ -6,8 +6,10 @@
 #include <winsvc.h>
 #include <wintrust.h>
 #include <softpub.h>
+#include <wincrypt.h>
 
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <memory>
 #include <optional>
@@ -155,8 +157,76 @@ inline DWORD VerifyCognitivaInspectionExecutable(const wchar_t* path) {
   return ERROR_SUCCESS;
 }
 
-// A valid Authenticode signature is necessary for Cognitiva MSI inspection,
-// but NOT sufficient: this does not pin the approved Cognitiva publisher.
+// Compare the SHA-256 of the signing certificate (not a display-name string)
+// against explicit build-approved certificates. The optional secondary pin
+// enables a controlled renewal overlap. Missing pins always deny access.
+inline bool MatchesCognitivaSignerPin(const BYTE* digest, DWORD length,
+                                      const char* expected) {
+  if (!expected || length != 32 || std::strlen(expected) != 64) {
+    return false;
+  }
+  unsigned int difference = 0;
+  for (size_t i = 0; i < 32; ++i) {
+    const auto hex = [](char value) -> int {
+      if (value >= '0' && value <= '9') return value - '0';
+      if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+      if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+      return -1;
+    };
+    const int high = hex(expected[2 * i]);
+    const int low = hex(expected[2 * i + 1]);
+    if (high < 0 || low < 0) return false;
+    difference |= digest[i] ^ static_cast<BYTE>((high << 4) | low);
+  }
+  return difference == 0;
+}
+
+inline bool IsApprovedCognitivaSigner(const BYTE* digest, DWORD length) {
+#if defined(COGNITIVA_SIGNER_SHA256_PRIMARY)
+  if (MatchesCognitivaSignerPin(digest, length, COGNITIVA_SIGNER_SHA256_PRIMARY)) {
+    return true;
+  }
+#endif
+#if defined(COGNITIVA_SIGNER_SHA256_NEXT)
+  if (MatchesCognitivaSignerPin(digest, length, COGNITIVA_SIGNER_SHA256_NEXT)) {
+    return true;
+  }
+#endif
+  return false;
+}
+
+// Access the signer selected by the successful Windows trust policy, rather
+// than parsing arbitrary embedded certificates or trusting a subject name.
+// WinTrust provider helper exports must be loaded dynamically.
+inline bool IsApprovedCognitivaTrustSigner(HANDLE state) {
+  if (!state) return false;
+  HMODULE library = GetModuleHandleW(L"wintrust.dll");
+  if (!library) return false;
+  using GetProvider = CRYPT_PROVIDER_DATA* (WINAPI *)(HANDLE);
+  using GetSigner = CRYPT_PROVIDER_SGNR* (WINAPI *)(
+      CRYPT_PROVIDER_DATA*, DWORD, BOOL, DWORD);
+  using GetCertificate = CRYPT_PROVIDER_CERT* (WINAPI *)(
+      CRYPT_PROVIDER_SGNR*, DWORD);
+  auto get_provider = reinterpret_cast<GetProvider>(
+      GetProcAddress(library, "WTHelperProvDataFromStateData"));
+  auto get_signer = reinterpret_cast<GetSigner>(
+      GetProcAddress(library, "WTHelperGetProvSignerFromChain"));
+  auto get_certificate = reinterpret_cast<GetCertificate>(
+      GetProcAddress(library, "WTHelperGetProvCertFromChain"));
+  if (!get_provider || !get_signer || !get_certificate) return false;
+  auto* provider = get_provider(state);
+  if (!provider) return false;
+  auto* signer = get_signer(provider, 0, FALSE, 0);
+  if (!signer) return false;
+  auto* certificate = get_certificate(signer, 0);
+  if (!certificate || !certificate->pCert) return false;
+  BYTE sha256[32] = {};
+  DWORD size = sizeof(sha256);
+  return CertGetCertificateContextProperty(
+             certificate->pCert, CERT_SHA256_HASH_PROP_ID, sha256, &size) &&
+         IsApprovedCognitivaSigner(sha256, size);
+}
+
 // Offline/revocation-provider failures are denied rather than bypassed.
 inline DWORD VerifyCognitivaAuthenticode(const wchar_t* path) {
   WINTRUST_FILE_INFO file{};
@@ -176,9 +246,12 @@ inline DWORD VerifyCognitivaAuthenticode(const wchar_t* path) {
   // WinVerifyTrust returns provider-specific LONG status values. Accept only
   // exact ERROR_SUCCESS (not SUCCEEDED/FAILED HRESULT interpretation).
   const LONG status = WinVerifyTrust(INVALID_HANDLE_VALUE, &action, &trust);
+  const bool approved_signer =
+      status == ERROR_SUCCESS && IsApprovedCognitivaTrustSigner(trust.hWVTStateData);
   trust.dwStateAction = WTD_STATEACTION_CLOSE;
   const LONG close_status = WinVerifyTrust(INVALID_HANDLE_VALUE, &action, &trust);
-  if (status != ERROR_SUCCESS || close_status != ERROR_SUCCESS) {
+  if (status != ERROR_SUCCESS || !approved_signer ||
+      close_status != ERROR_SUCCESS) {
     return ERROR_ACCESS_DENIED;
   }
   return ERROR_SUCCESS;
