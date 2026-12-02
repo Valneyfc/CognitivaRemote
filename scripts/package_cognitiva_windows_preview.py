@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Package a compiled Windows Flutter directory for internal review.
 
-This script never renames the RustDesk executable, installs services or creates
-an MSI. The resulting ZIP is NOT approved for installation or distribution.
+This script packages only a compiled Cognitiva Windows runner, never renames
+an executable, installs services or creates an MSI. The resulting ZIP is NOT
+approved for installation or distribution.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import re
 import zipfile
 
 ALLOWED_ARCHES = ("x64", "arm64")
-REQUIRED = ("rustdesk.exe", "librustdesk.dll")
+REQUIRED = ("CognitivaRemote.exe", "librustdesk.dll")
 NOTICE = """Cognitiva Remote — pacote de avaliação técnica
 
 Este pacote é uma prévia, sem homologação, assinatura ou instalador.
@@ -22,8 +23,8 @@ NÃO instalar, distribuir a clientes, executar em computadores com RustDesk
 existente ou utilizar em produção antes da validação de coexistência,
 autenticação, licenciamento e segurança.
 
-O executável e a biblioteca permanecem com os identificadores originais
-rustdesk.exe e librustdesk.dll. Este ZIP não os renomeia.
+O executável deve ter identidade técnica CognitivaRemote.exe e a biblioteca
+continua denominada librustdesk.dll. Este ZIP não renomeia arquivos.
 Projeto original: https://github.com/rustdesk/rustdesk
 Fork: https://github.com/Valneyfc/CognitivaRemote
 Licença principal: AGPL-3.0; consultar LICENCE no repositório.
@@ -49,6 +50,10 @@ def package(source: Path, destination: Path, version: str, arch: str) -> Path:
     missing = [name for name in REQUIRED if not (source / name).is_file()]
     if missing:
         raise ValueError("Compiled Windows bundle is incomplete: " + ", ".join(missing))
+    # A RustDesk executable in this bundle would make the identity ambiguous.
+    # Do not turn an upstream build into a Cognitiva-labelled preview.
+    if any(p.name.casefold() == "rustdesk.exe" for p in source.rglob("*") if p.is_file()):
+        raise ValueError("Upstream RustDesk executable is not allowed in Cognitiva preview")
     files = sorted(p for p in source.rglob("*") if p.is_file())
     if any(p.is_symlink() for p in source.rglob("*")):
         raise ValueError("Links are not accepted in portable package inputs")
