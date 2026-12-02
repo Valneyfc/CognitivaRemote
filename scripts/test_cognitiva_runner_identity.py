@@ -405,7 +405,7 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         start = header.index("inline DWORD CognitivaServiceFailure(")
         end = header.index("inline DWORD RemoveService(", start)
         logger = header[start:end]
-        self.assertIn("COGNITIVA_SERVICE stage=%ls windows_error=%lu", logger)
+        self.assertIn("COGNITIVA_SERVICE stage=%ls category=%ls windows_error=%lu", logger)
         self.assertIn("if (error != ERROR_SUCCESS)", logger)
         for forbidden in ("GetCommandLineW(", "expected_executable", "binary_path",
                           "certificate", "password", "token", "FormatMessageW("):
@@ -427,6 +427,42 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
             self.assertIn('CognitivaServiceFailure(L"' + stage + '"', installation)
         self.assertIn("verify_existing ? CognitivaServiceFailure", removal)
         self.assertIn("verify_existing ? CognitivaServiceFailure", installation)
+
+    def test_cognitiva_error_classification_is_fail_closed_and_non_automatic(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("enum class CognitivaServiceFailureClass")
+        end = header.index("inline DWORD RemoveService(", start)
+        classifier = header[start:end]
+        for marker in (
+            "kRecoverable",
+            "kAuthorization",
+            "kAdministrative",
+            "ERROR_ACCESS_DENIED",
+            "ERROR_PRIVILEGE_NOT_HELD",
+            "ERROR_RETRY",
+            "ERROR_TIMEOUT",
+            "ERROR_SERVICE_REQUEST_TIMEOUT",
+            "ERROR_SERVICE_DATABASE_LOCKED",
+            "ERROR_SHARING_VIOLATION",
+            'std::wcscmp(stage, L"install.rollback") == 0',
+            'std::wcscmp(stage, L"install.created_verify") == 0',
+            'return L"recoverable";',
+            'return L"authorization";',
+            'return L"administrative";',
+            "default:",
+            "return CognitivaServiceFailureClass::kAdministrative;",
+            "return error;",
+        ):
+            self.assertIn(marker, classifier)
+        for forbidden in ("Sleep(", "StartServiceW(", "DeleteService(",
+                          "CreateServiceW(", "ControlService(", "GetCommandLineW("):
+            self.assertNotIn(forbidden, classifier)
+        self.assertIn(
+            "ClassifyCognitivaServiceError(stage, error)", classifier
+        )
+        self.assertIn("stage, category, error", classifier)
 
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
