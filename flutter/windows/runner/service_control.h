@@ -651,10 +651,22 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
 
 // Never roll back a service that merely had the same name. Even for a new
 // registration, re-check its identity and ACL before requesting deletion.
+// Partial state is intentionally a separate record from COGNITIVA_RESULT.
+// DeleteService only schedules deletion; it does not prove removal completed.
+// All state names are fixed literals supplied by the runner.
+inline void CognitivaServicePartial(const wchar_t* state, DWORD error) {
+  std::fwprintf(stderr,
+                L"COGNITIVA_PARTIAL version=1 state=%ls windows_error=%lu\\n",
+                state, error);
+}
+
 inline DWORD RollbackCreatedCognitivaService(SC_HANDLE service,
-                                            const std::wstring& expected) {
+                                            const std::wstring& expected,
+                                            bool* delete_attempted = nullptr) {
+  if (delete_attempted) *delete_attempted = false;
   const DWORD verified = VerifyCognitivaMutableService(service, expected);
   if (verified != ERROR_SUCCESS) return verified;
+  if (delete_attempted) *delete_attempted = true;
   if (DeleteService(service)) return ERROR_SUCCESS;
   const DWORD error = GetLastError();
   return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS : error;
@@ -719,6 +731,7 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
       std::fwprintf(stderr,
                     L"Cognitiva service verification failed (%lu); left intact\n",
                     verified);
+      CognitivaServicePartial(L"created_unverified", verified);
       return CognitivaServiceFailure(L"install.created_verify", verified);
     }
   }
@@ -730,10 +743,17 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   // installation paths retain the registration for a later startup attempt.
   if (rollback_on_failure && created && error != ERROR_SERVICE_ALREADY_RUNNING) {
     if (verify_existing) {
+      bool delete_attempted = false;
       const DWORD rollback_error = RollbackCreatedCognitivaService(
-          service.get(), binary_path);
+          service.get(), binary_path, &delete_attempted);
       if (rollback_error != ERROR_SUCCESS) {
         CognitivaServiceFailure(L"install.rollback", rollback_error);
+        CognitivaServicePartial(
+            delete_attempted ? L"rollback_delete_failed" : L"rollback_refused",
+            rollback_error);
+      } else {
+        // SCM has accepted the deletion request, not confirmed completion.
+        CognitivaServicePartial(L"rollback_requested", error);
       }
     } else if (!DeleteService(service.get())) {
       // Keep the original RustDesk rollback behavior unchanged.
@@ -742,6 +762,11 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
                     L"Failed to roll back newly created service: Windows error %lu\n",
                     rollback_error);
     }
+  }
+  if (verify_existing && error != ERROR_SERVICE_ALREADY_RUNNING &&
+      !(rollback_on_failure && created)) {
+    CognitivaServicePartial(
+        created ? L"created_start_failed" : L"reused_start_failed", error);
   }
   return error == ERROR_SERVICE_ALREADY_RUNNING ? ERROR_SUCCESS :
       (verify_existing ? CognitivaServiceFailure(L"install.start", error) : error);
