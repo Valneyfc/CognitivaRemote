@@ -761,6 +761,37 @@ def blockers(root: Path) -> list[str]:
     )):
         problems.append("Cognitiva MSI service owner/DACL read-only preflight is missing")
 
+    # Service mutations invoked from the runner, not just MSI inspection,
+    # must retain the signed file handle and reject foreign service ACL/config.
+    # Removal repeats the checks after stopping, before deletion.
+    mutate_start = service_control.find("inline DWORD RemoveService(")
+    install_start = service_control.find("inline DWORD InstallService(", mutate_start)
+    end_mutations = service_control.find("// This guard runs before", install_start)
+    removal = service_control[mutate_start:install_start] if mutate_start >= 0 and install_start > mutate_start else ""
+    installation = service_control[install_start:end_mutations] if install_start >= 0 and end_mutations > install_start else ""
+    if not all(marker in service_control for marker in (
+        "inline DWORD PrepareCognitivaServiceMutation(",
+        "inline DWORD VerifyCognitivaMutableService(",
+        "VerifyCognitivaInspectionExecutable(executable)",
+        "OpenCognitivaInspectionFile(executable, file)",
+        "VerifyCognitivaAuthenticode(executable, file.get())",
+        "VerifyStableCognitivaServiceConfig(service, expected)",
+        "VerifyStableCognitivaServiceSecurity(service)",
+    )) or not (
+        "FileHandle verified_file(nullptr, CloseHandle);" in removal
+        and "PrepareCognitivaServiceMutation(" in removal
+        and removal.count("VerifyCognitivaMutableService(") == 2
+        and "SERVICE_QUERY_CONFIG | READ_CONTROL" in removal
+        and removal.index("PrepareCognitivaServiceMutation(") < removal.index("StopService(service.get())")
+        and removal.rindex("VerifyCognitivaMutableService(") < removal.index("DeleteService(service.get())")
+        and "PrepareCognitivaServiceMutation(executable, verified_file)" in installation
+        and installation.count("VerifyCognitivaMutableService(") == 2
+        and "if (verify_existing && created)" in installation
+        and installation.index("PrepareCognitivaServiceMutation(") < installation.index("CreateServiceW(")
+        and installation.rindex("VerifyCognitivaMutableService(") < installation.index("StartServiceW(")
+    ):
+        problems.append("Cognitiva service mutation ownership and ACL guard is missing")
+
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
     if not all(marker in service_control for marker in (
