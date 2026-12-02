@@ -923,6 +923,13 @@ def main():
                 'COGNITIVA_REMOTE_BUILD=1 requires --flutter --portable '
                 '--skip-portable-pack; native EXE/MSI installation is blocked'
             )
+        # A reused upstream DLL may report RustDesk identity despite the
+        # branded Flutter/runner build. Always compile the Cognitiva core.
+        if args.skip_cargo:
+            parser.error(
+                'COGNITIVA_REMOTE_BUILD=1 forbids --skip-cargo: '
+                'a fresh Cognitiva Rust core is required'
+            )
 
     if os.path.exists(exe_path):
         os.unlink(exe_path)
