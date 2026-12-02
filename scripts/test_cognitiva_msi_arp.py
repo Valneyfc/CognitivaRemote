@@ -71,7 +71,7 @@ class CognitivaMsiArpTest(unittest.TestCase):
             {"Contact": {"msi": "ARPCONTACT", "v": "https://github.com/rustdesk/rustdesk"}},
             {"Contact": {"msi": "ARPHELPLINK", "v": "https://suporte.cognitivasoftware.com.br"}},
             {"Comment": {"v": "Missing property name"}},
-            {"Comments": {"msi": "ARPCOMMENTS", "v": "Line 1\\nLine 2"}},
+            {"Comments": {"msi": "ARPCOMMENTS", "v": "Line 1" + chr(10) + "Line 2"}},
             {"Comments": {"msi": "ARPCOMMENTS", "v": "[ProductCode]"}},
         )
         for entry in forbidden:
