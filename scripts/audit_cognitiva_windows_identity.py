@@ -26,13 +26,41 @@ SOURCES = {
 }
 
 
+MAX_SOURCE_BYTES = 2 * 1024 * 1024
+
+
+def read_project_source(root: Path, relative: str) -> str:
+    """Read a bounded regular source without following symlinks.
+
+    This is a source-only check, not a defence against concurrent filesystem
+    replacement; the final Windows build still requires independent review.
+    """
+    parts = Path(relative).parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise ValueError("Invalid relative source path")
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Unsafe project root")
+    current = root
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("Symlink source path")
+    if not current.is_file() or current.stat().st_size > MAX_SOURCE_BYTES:
+        raise ValueError("Missing, oversized or non-regular source")
+    with current.open("rb") as handle:
+        payload = handle.read(MAX_SOURCE_BYTES + 1)
+    if len(payload) > MAX_SOURCE_BYTES:
+        raise ValueError("Oversized source")
+    return payload.decode("utf-8")
+
+
 def scan(root: Path) -> dict:
     sources = {}
     unavailable = []
     for key, relative in SOURCES.items():
         try:
-            sources[key] = (root / relative).read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
+            sources[key] = read_project_source(root, relative)
+        except (OSError, UnicodeError, ValueError):
             # Missing or unreadable inputs are a failed check, not success by
             # absence. Do not leak absolute host paths into audit reports.
             sources[key] = ""
