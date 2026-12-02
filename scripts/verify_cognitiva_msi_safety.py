@@ -742,10 +742,32 @@ def blockers(root: Path) -> list[str]:
         'WTD_REVOKE_WHOLECHAIN',
         'WTD_STATEACTION_VERIFY',
         'WTD_STATEACTION_CLOSE',
-        'status != ERROR_SUCCESS || close_status != ERROR_SUCCESS',
+        'status != ERROR_SUCCESS || !approved_signer ||',
         'VerifyCognitivaAuthenticode(expected_executable)',
-    )) or 'target_link_libraries(${BINARY_NAME} PRIVATE wintrust)' not in runner_cmake:
+    )) or 'target_link_libraries(${BINARY_NAME} PRIVATE wintrust crypt32)' not in runner_cmake:
         problems.append("Cognitiva MSI executable Authenticode trust guard is missing")
+
+    # A trusted Authenticode signature is not sufficient. Pin the verified
+    # certificate's SHA-256; rotation requires a separate approved next pin.
+    if not all(marker in service_control for marker in (
+        'inline bool IsApprovedCognitivaSigner(',
+        'inline bool IsApprovedCognitivaTrustSigner(',
+        'CERT_SHA256_HASH_PROP_ID',
+        'WTHelperProvDataFromStateData',
+        'WTHelperGetProvSignerFromChain',
+        'WTHelperGetProvCertFromChain',
+        'COGNITIVA_SIGNER_SHA256_PRIMARY',
+        'COGNITIVA_SIGNER_SHA256_NEXT',
+        'IsApprovedCognitivaTrustSigner(trust.hWVTStateData)',
+        '!approved_signer',
+    )) or not all(marker in runner_cmake for marker in (
+        'COGNITIVA_SIGNER_SHA256_PRIMARY',
+        'COGNITIVA_SIGNER_SHA256_NEXT',
+        'NOT PIN_LENGTH EQUAL 64',
+        'rotation requires an approved primary pin',
+        'target_link_libraries(${BINARY_NAME} PRIVATE wintrust crypt32)',
+    )):
+        problems.append("Cognitiva trusted signer SHA-256 pin policy is missing")
 
     # Keep the upstream rustdesk:// registration separate from the
     # cognitivaremote:// handler; the SaaS currently opens only RustDesk.
