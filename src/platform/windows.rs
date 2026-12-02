@@ -2584,6 +2584,31 @@ fn inspect_cognitiva_pending_update() {
         return;
     }
     let path = get_reg_of(&subkey, "InstallLocation");
+    // A prior fully verified baseline is stored only for diagnostics. A
+    // complete process restart must not mistake a partial copy for an
+    // installed, authorised version or resume services automatically.
+    let previous_digest = get_reg_of(&subkey, "UpdatePreviousManifestSha256");
+    if !previous_digest.is_empty() {
+        if previous_digest.len() != 64
+            || !previous_digest.bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            log::error!("Cognitiva Remote pending update has malformed previous baseline metadata");
+        } else {
+            match ownership_manifest::verified_installed_baseline_digest(
+                std::path::Path::new(&path),
+            ) {
+                Ok(current) if current.eq_ignore_ascii_case(&previous_digest) => log::warn!(
+                    "Cognitiva Remote original installed baseline remains intact; operator verification is required before resuming services"
+                ),
+                Ok(_) => log::warn!(
+                    "Cognitiva Remote original baseline changed during interrupted update; verified repair is required"
+                ),
+                Err(error) => log::error!(
+                    "Cognitiva Remote original baseline cannot be verified: {error}"
+                ),
+            }
+        }
+    }
     match ownership_manifest::verify_installed_payload(std::path::Path::new(&path)) {
         Ok(summary) => {
             log::warn!(
