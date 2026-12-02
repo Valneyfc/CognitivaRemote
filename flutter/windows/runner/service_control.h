@@ -587,6 +587,10 @@ inline DWORD CognitivaServiceFailure(const wchar_t* stage, DWORD error) {
   return error;
 }
 
+// Declared here because removal can report a partial result before the
+// rollback helper's diagnostic implementation below.
+inline void CognitivaServicePartial(const wchar_t* state, DWORD error);
+
 // Confirm that the service reached RUNNING after SCM accepted StartService.
 // A bounded read-only query is used only by the Cognitiva build. Success of
 // StartService alone does not prove that the service remains operational.
