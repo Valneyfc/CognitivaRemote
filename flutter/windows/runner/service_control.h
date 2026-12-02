@@ -135,7 +135,7 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
 // filename that could be changed after building. Upstream/custom-client runners
 // keep their current behavior.
 inline bool IsCognitivaRunner() {
-#if defined(COGNITIVA_REMOTE_DISTRIBUTION)
+#if defined(COGNITIVA_REMOTE_DISTRIBUTION) && COGNITIVA_REMOTE_DISTRIBUTION
   return true;
 #else
   return false;
