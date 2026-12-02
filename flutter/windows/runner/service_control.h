@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 namespace service_control {
 
@@ -82,8 +83,37 @@ inline DWORD RemoveService(const wchar_t* name) {
   return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS : error;
 }
 
+// Only a registration with the exact expected executable and service switch
+// may be reused by the Cognitiva distribution. Never start an unrelated
+// service just because it has the requested service name. This checks the
+// service configuration at inspection time, not immutable file ownership.
+inline DWORD VerifyExistingServiceBinaryPath(SC_HANDLE service,
+                                             const std::wstring& expected) {
+  DWORD required = 0;
+  if (QueryServiceConfigW(service, nullptr, 0, &required)) {
+    return ERROR_INVALID_DATA;
+  }
+  const DWORD probe_error = GetLastError();
+  if (probe_error != ERROR_INSUFFICIENT_BUFFER || required == 0 ||
+      required > 65536) {
+    return probe_error == ERROR_INSUFFICIENT_BUFFER
+               ? ERROR_INVALID_DATA : probe_error;
+  }
+  std::vector<BYTE> buffer(required);
+  auto* configuration =
+      reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buffer.data());
+  if (!QueryServiceConfigW(service, configuration, required, &required)) {
+    return GetLastError();
+  }
+  if (!configuration->lpBinaryPathName ||
+      _wcsicmp(configuration->lpBinaryPathName, expected.c_str()) != 0) {
+    return ERROR_ACCESS_DENIED;
+  }
+  return ERROR_SUCCESS;
+}
+
 inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
-                            bool rollback_on_failure) {
+                            bool rollback_on_failure, bool verify_existing) {
   if (!*executable || wcschr(executable, L'"')) {
     return ERROR_INVALID_PARAMETER;
   }
@@ -108,7 +138,17 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   // --after-install can reuse a registration. Preserve its executable and
   // account, as the previous create-then-start script did.
   if (!service && GetLastError() == ERROR_SERVICE_EXISTS) {
-    service.reset(OpenServiceW(manager.get(), name, SERVICE_START));
+    service.reset(OpenServiceW(manager.get(), name,
+                              SERVICE_START | (verify_existing ? SERVICE_QUERY_CONFIG : 0)));
+    if (!service) {
+      return GetLastError();
+    }
+    if (verify_existing) {
+      const DWORD verified = VerifyExistingServiceBinaryPath(service.get(), binary_path);
+      if (verified != ERROR_SUCCESS) {
+        return verified;
+      }
+    }
   }
   if (!service) {
     return GetLastError();
@@ -173,7 +213,8 @@ inline DWORD RunCommand(int count, wchar_t** args) {
   const bool rollback_on_failure = operation == L"create-service-with-rollback";
   if ((operation == L"create-service" || rollback_on_failure) &&
       count == kInstallArgumentCount) {
-    return InstallService(args[3], args[4], rollback_on_failure);
+    return InstallService(args[3], args[4], rollback_on_failure,
+                          IsCognitivaRunner());
   }
   if (operation == L"remove" && count == kRemoveArgumentCount) {
     return RemoveService(args[3]);
