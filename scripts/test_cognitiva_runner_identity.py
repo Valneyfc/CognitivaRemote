@@ -398,6 +398,36 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertIn("else if (!DeleteService(service.get()))", rollback)
         self.assertNotIn("if (!DeleteService(service.get())) {", pre_start)
 
+    def test_cognitiva_service_failures_use_fixed_sanitized_stages(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("inline DWORD CognitivaServiceFailure(")
+        end = header.index("inline DWORD RemoveService(", start)
+        logger = header[start:end]
+        self.assertIn("COGNITIVA_SERVICE stage=%ls windows_error=%lu", logger)
+        self.assertIn("if (error != ERROR_SUCCESS)", logger)
+        for forbidden in ("GetCommandLineW(", "expected_executable", "binary_path",
+                          "certificate", "password", "token", "FormatMessageW("):
+            self.assertNotIn(forbidden, logger)
+        removal = header[end:header.index("inline DWORD RollbackCreatedCognitivaService(")]
+        installation = header[header.index("inline DWORD InstallService("):
+                              header.index("// This guard runs before")]
+        for stage in (
+            "remove.preflight", "remove.scm_open", "remove.service_open",
+            "remove.before_stop", "remove.stop", "remove.before_delete",
+            "remove.delete",
+        ):
+            self.assertIn('CognitivaServiceFailure(L"' + stage + '"', removal)
+        for stage in (
+            "install.preflight", "install.scm_open", "install.reuse_open",
+            "install.reuse_verify", "install.create", "install.created_verify",
+            "install.rollback", "install.start",
+        ):
+            self.assertIn('CognitivaServiceFailure(L"' + stage + '"', installation)
+        self.assertIn("verify_existing ? CognitivaServiceFailure", removal)
+        self.assertIn("verify_existing ? CognitivaServiceFailure", installation)
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
