@@ -611,6 +611,19 @@ def blockers(root: Path) -> list[str]:
         problems.append("Branded MSI permits unsafe or unrelated ARP property overrides")
     if not re.search(r'set\(BINARY_NAME\s+"cognitivaremote"\)', cmake, re.I):
         problems.append("Executable is not independently named cognitivaremote.exe")
+    # The branded runner must never rename upstream RustDesk windows in an
+    # ordinary build, and a Cognitiva EXE may not accept an upstream Rust core.
+    # Otherwise URI dispatch could target a different product's existing window.
+    if not (
+        '#if defined(COGNITIVA_REMOTE_DISTRIBUTION) && COGNITIVA_REMOTE_DISTRIBUTION' in native
+        and 'if (app_name == L"RustDesk") {' in native
+        and 'Cognitiva Remote: incompatible RustDesk core identity.' in native
+        and 'return EXIT_FAILURE;' in native
+        and 'if (app_name == L"CognitivaRemote") {' in native
+        and 'app_name = L"Cognitiva Remote";' in native
+        and '#endif' in native
+    ):
+        problems.append("Cognitiva runner window identity is not compile-scoped or rejects no upstream core")
     if 'LoadLibraryA("librustdesk.dll")' not in native:
         problems.append("Native loader dependencies changed; re-audit before packaging")
     if 'RuntimeBroker_$(var.BrokerExecutableStem).exe' not in msi:
