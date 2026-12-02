@@ -653,7 +653,7 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
       // Failed verification is not evidence of safe ownership for removal.
       // Keep the newly created record for explicit administrative recovery.
       std::fwprintf(stderr,
-                    L"Cognitiva service verification failed (%lu); left intact\\n",
+                    L"Cognitiva service verification failed (%lu); left intact\n",
                     verified);
       return verified;
     }
@@ -670,14 +670,14 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
           service.get(), binary_path);
       if (rollback_error != ERROR_SUCCESS) {
         std::fwprintf(stderr,
-                      L"Cognitiva service rollback refused or failed: %lu\\n",
+                      L"Cognitiva service rollback refused or failed: %lu\n",
                       rollback_error);
       }
     } else if (!DeleteService(service.get())) {
       // Keep the original RustDesk rollback behavior unchanged.
       const DWORD rollback_error = GetLastError();
       std::fwprintf(stderr,
-                    L"Failed to roll back newly created service: Windows error %lu\\n",
+                    L"Failed to roll back newly created service: Windows error %lu\n",
                     rollback_error);
     }
   }
