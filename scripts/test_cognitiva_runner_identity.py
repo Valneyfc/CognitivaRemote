@@ -474,6 +474,7 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         for marker in (
             'return L"inspect_install";',
             'return L"inspect_removal";',
+            'return L"inspect_recovery";',
             'return L"create_rollback";',
             'return L"create";',
             'return L"remove";',
@@ -583,6 +584,36 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         self.assertIn('CognitivaServicePartial(L"existing_run_unconfirmed", observed)', install)
         self.assertIn('CognitivaServiceFailure(L"install.start_observation", observed)', install)
         self.assertIn('CognitivaServiceFailure(L"install.existing_observation", observed)', install)
+
+    def test_recovery_inspection_is_read_only_and_identity_scoped(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        begin = header.index("inline const wchar_t* CognitivaRecoveryStateLabel(")
+        end = header.index("// Fixed stage identifiers only:", begin)
+        probe = header[begin:end]
+        for marker in (
+            "inline DWORD InspectCognitivaRecovery(",
+            "InspectCognitivaService(name, executable, false)",
+            "SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS |",
+            "VerifyStableCognitivaServiceConfig(service.get(), expected)",
+            "VerifyStableCognitivaServiceSecurity(service.get())",
+            "QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,",
+            'COGNITIVA_RECOVERY version=1 state=%ls action=%ls ',
+            "checkpoint=%lu wait_hint_ms=%lu",
+            'L"observe_or_review"',
+            'L"manual_review"',
+            'return L"unknown";',
+        ):
+            self.assertIn(marker, probe)
+        for forbidden in ("ControlService(", "StartServiceW(", "DeleteService(",
+                          "CreateServiceW(", "ChangeServiceConfigW(", "Sleep("):
+            self.assertNotIn(forbidden, probe)
+        dispatch = header[header.index("inline DWORD RunCommand("):
+                          header.index("inline const wchar_t* CognitivaServiceOperationLabel(")]
+        self.assertIn('operation == L"inspect-recovery"', dispatch)
+        self.assertIn("InspectCognitivaRecovery(args[3], args[4])", dispatch)
+        self.assertIn("IsCognitivaRunner() && count == kInstallArgumentCount", dispatch)
 
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
