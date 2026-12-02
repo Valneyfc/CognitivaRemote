@@ -493,6 +493,29 @@ pub(super) fn diagnose_partial_update(root: &Path) -> ResultType<RecoveryDiagnos
     Ok(diagnosis)
 }
 
+/// Look up the original installed executable digest only after a complete
+/// integrity check of the existing installation. This value is used to
+/// verify a temporary protected backup, never to authorize deletion.
+pub(super) fn verified_original_exe_sha256(root: &Path) -> ResultType<String> {
+    verify_installed_payload(root)?;
+    let manifest_path = root.join(MANIFEST_FILE);
+    check_regular_ancestors(&manifest_path, root)?;
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(manifest_path)?)?;
+    let files = manifest["files"]
+        .as_array()
+        .ok_or_else(|| anyhow!("Cognitiva previous manifest lacks files"))?;
+    let exe = files.iter().find(|entry| {
+        entry["path"].as_str() == Some("CognitivaRemote.exe")
+    }).ok_or_else(|| anyhow!("Cognitiva previous manifest lacks its main executable"))?;
+    let sha = exe["sha256"]
+        .as_str()
+        .ok_or_else(|| anyhow!("Cognitiva previous executable lacks SHA-256"))?;
+    if sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        bail!("Cognitiva previous executable SHA-256 is invalid");
+    }
+    Ok(sha.to_ascii_lowercase())
+}
+
 /// Digest of a fully verified installed baseline, including manifest contents.
 /// The returned digest only identifies this particular on-disk snapshot.
 /// It is not a signature and cannot establish ownership or authorise deletion.
