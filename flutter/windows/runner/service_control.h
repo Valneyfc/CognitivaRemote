@@ -642,7 +642,7 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
       // This handle belongs to a service created by this call. Best-effort
       // rollback; do not touch any service that merely reused the name.
       if (!DeleteService(service.get())) {
-        std::fwprintf(stderr, L"Failed to roll back Cognitiva service: %lu\\n",
+        std::fwprintf(stderr, L"Failed to roll back Cognitiva service: %lu\n",
                       GetLastError());
       }
       return verified;
