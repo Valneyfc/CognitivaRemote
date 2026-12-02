@@ -565,23 +565,45 @@ inline DWORD InspectCognitivaRecovery(const wchar_t* name,
   if (verified != ERROR_SUCCESS) return verified;
   const DWORD secured = VerifyStableCognitivaServiceSecurity(service.get());
   if (secured != ERROR_SUCCESS) return secured;
-  SERVICE_STATUS_PROCESS state{};
+  // Two short, read-only snapshots can observe progress within this call.
+  // No persistent history or inference about recurring faults is maintained.
+  SERVICE_STATUS_PROCESS first{};
   DWORD needed = 0;
   if (!QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
-                            reinterpret_cast<BYTE*>(&state), sizeof(state),
-                            &needed)) {
-    return GetLastError();
+                            reinterpret_cast<BYTE*>(&first), sizeof(first),
+                            &needed)) return GetLastError();
+  constexpr DWORD kRecoveryObservationMilliseconds = 200;
+  Sleep(kRecoveryObservationMilliseconds);
+  SERVICE_STATUS_PROCESS second{};
+  if (!QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
+                            reinterpret_cast<BYTE*>(&second), sizeof(second),
+                            &needed)) return GetLastError();
+  // Recheck ownership/configuration after the observation interval. Do not
+  // report a successful observation if the service identity changed.
+  const DWORD final_config =
+      VerifyStableCognitivaServiceConfig(service.get(), expected);
+  if (final_config != ERROR_SUCCESS) return final_config;
+  const DWORD final_security = VerifyStableCognitivaServiceSecurity(service.get());
+  if (final_security != ERROR_SUCCESS) return final_security;
+  const wchar_t* trend = L"unchanged";
+  if (first.dwCurrentState != second.dwCurrentState) {
+    trend = L"state_changed";
+  } else if (first.dwCheckPoint != second.dwCheckPoint) {
+    trend = L"checkpoint_changed";
   }
-  const wchar_t* label = CognitivaRecoveryStateLabel(state.dwCurrentState);
-  const bool pending = state.dwCurrentState == SERVICE_START_PENDING ||
-      state.dwCurrentState == SERVICE_STOP_PENDING ||
-      state.dwCurrentState == SERVICE_CONTINUE_PENDING ||
-      state.dwCurrentState == SERVICE_PAUSE_PENDING;
+  const bool pending = second.dwCurrentState == SERVICE_START_PENDING ||
+      second.dwCurrentState == SERVICE_STOP_PENDING ||
+      second.dwCurrentState == SERVICE_CONTINUE_PENDING ||
+      second.dwCurrentState == SERVICE_PAUSE_PENDING;
   std::fwprintf(stderr,
-                L"COGNITIVA_RECOVERY version=1 state=%ls action=%ls "
-                L"checkpoint=%lu wait_hint_ms=%lu\n",
-                label, pending ? L"observe_or_review" : L"manual_review",
-                state.dwCheckPoint, state.dwWaitHint);
+                L"COGNITIVA_RECOVERY version=2 state=%ls previous_state=%ls "
+                L"trend=%ls action=%ls checkpoint=%lu previous_checkpoint=%lu "
+                L"wait_hint_ms=%lu observation_ms=%lu\\n",
+                CognitivaRecoveryStateLabel(second.dwCurrentState),
+                CognitivaRecoveryStateLabel(first.dwCurrentState), trend,
+                pending ? L"observe_or_review" : L"manual_review",
+                second.dwCheckPoint, first.dwCheckPoint, second.dwWaitHint,
+                kRecoveryObservationMilliseconds);
   return ERROR_SUCCESS;
 }
 
