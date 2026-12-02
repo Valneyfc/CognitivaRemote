@@ -196,18 +196,38 @@ def blockers(root: Path) -> list[str]:
         and '(String::new(), restore_service_cmd)' in update_body
         and '{early_service_restart}' in update_body
         and '{restore_service_cmd}' not in update_body
-        and 'let update_committed = Arc::new(std::sync::atomic::AtomicBool::new(false));' in update_body
+        and 'let allow_ui_restore = Arc::new(std::sync::atomic::AtomicBool::new(false));' in update_body
         and 'if cognitiva_update && !restore_when_committed.load(Ordering::SeqCst)' in update_body
         and 'format!("{deferred_service_restart} || exit /b 28")' in update_body
         and 'reg delete {subkey} /v UpdatePending /f || exit /b 27' in update_body
         and update_body.find('format!("{deferred_service_restart} || exit /b 28")')
             < update_body.find('reg delete {subkey} /v UpdatePending /f || exit /b 27')
         and update_body.find('reg delete {subkey} /v UpdatePending /f || exit /b 27')
-            < update_body.find('update_committed.store(true, Ordering::SeqCst);')
+            < update_body.find('allow_ui_restore.store(true, Ordering::SeqCst);')
         and update_body.find('ownership_manifest::verify_installed_payload(')
             < update_body.find('format!("{deferred_service_restart} || exit /b 28")')
     ):
         problems.append("Cognitiva EXE update restarts unverified files or loses pending-state recovery")
+
+    # A failed update may reactivate the original service/UI ONLY when the
+    # entire old payload and manifest digest still match the pre-update state.
+    # This is not rollback and must never clear the pending update marker.
+    if not (
+        'pub(super) fn verified_installed_baseline_digest(root: &Path)' in ownership_manifest
+        and 'verify_installed_payload(root)?;' in ownership_manifest
+        and 'let previous_baseline_digest = if app_name == "CognitivaRemote"' in update_body
+        and 'get_reg_of(&subkey, "UpdatePending").is_empty()' in update_body
+        and 'ownership_manifest::verified_installed_baseline_digest(' in update_body
+        and 'if let Err(error) = first_stage {' in update_body
+        and 'Ok(ref digest) if digest == previous_digest' in update_body
+        and 'sc start CognitivaRemote || exit /b 29' in update_body
+        and 'return Err(error);' in update_body
+        and update_body.find('if let Err(error) = first_stage {')
+            < update_body.find('sc start CognitivaRemote || exit /b 29')
+        and 'fs::remove_dir_all' not in ownership_manifest
+        and 'fs::remove_file' not in ownership_manifest
+    ):
+        problems.append("Cognitiva failed EXE update cannot safely retain its verified original service")
 
     # The EXE updater must stage a NEW manifest, copy it after payload files
     # and only then write version metadata. MSI upgrades remain a separate path.
