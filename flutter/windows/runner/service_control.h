@@ -532,9 +532,57 @@ inline DWORD InspectCognitivaService(const wchar_t* name,
 
 // Fixed stage identifiers only: never log executable paths, account names,
 // command arguments, certificate data or authentication material.
+// Categories are advisory, not automatic retry or remediation. Unrecognized
+// Windows errors require manual review; never mask the original exit code.
+enum class CognitivaServiceFailureClass {
+  kRecoverable,
+  kAuthorization,
+  kAdministrative,
+};
+
+inline CognitivaServiceFailureClass ClassifyCognitivaServiceError(
+    const wchar_t* stage, DWORD error) {
+  // A failed rollback or a newly created service that cannot be verified
+  // requires administrator review even when its Windows error looks transient.
+  if (std::wcscmp(stage, L"install.rollback") == 0 ||
+      std::wcscmp(stage, L"install.created_verify") == 0) {
+    return CognitivaServiceFailureClass::kAdministrative;
+  }
+  switch (error) {
+    case ERROR_ACCESS_DENIED:
+    case ERROR_PRIVILEGE_NOT_HELD:
+      return CognitivaServiceFailureClass::kAuthorization;
+    case ERROR_RETRY:
+    case ERROR_TIMEOUT:
+    case ERROR_SERVICE_REQUEST_TIMEOUT:
+    case ERROR_SERVICE_DATABASE_LOCKED:
+    case ERROR_SHARING_VIOLATION:
+      return CognitivaServiceFailureClass::kRecoverable;
+    default:
+      return CognitivaServiceFailureClass::kAdministrative;
+  }
+}
+
+inline const wchar_t* CognitivaServiceFailureCategory(
+    CognitivaServiceFailureClass category) {
+  switch (category) {
+    case CognitivaServiceFailureClass::kRecoverable:
+      return L"recoverable";
+    case CognitivaServiceFailureClass::kAuthorization:
+      return L"authorization";
+    case CognitivaServiceFailureClass::kAdministrative:
+      return L"administrative";
+  }
+  return L"administrative";
+}
+
 inline DWORD CognitivaServiceFailure(const wchar_t* stage, DWORD error) {
   if (error != ERROR_SUCCESS) {
-    std::fwprintf(stderr, L"COGNITIVA_SERVICE stage=%ls windows_error=%lu\n", stage, error);
+    const wchar_t* category = CognitivaServiceFailureCategory(
+        ClassifyCognitivaServiceError(stage, error));
+    std::fwprintf(stderr,
+                  L"COGNITIVA_SERVICE stage=%ls category=%ls windows_error=%lu\n",
+                  stage, category, error);
   }
   return error;
 }
