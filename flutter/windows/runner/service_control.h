@@ -805,6 +805,47 @@ inline DWORD RunCommand(int count, wchar_t** args) {
   return ERROR_BAD_ARGUMENTS;
 }
 
+// Versioned operation outcomes for future installer integration. All output
+// fields are fixed literals except the Win32 error code. This is diagnostic
+// output and does not authorize the MSI to change service state.
+inline const wchar_t* CognitivaServiceOperationLabel(int count,
+                                                     wchar_t** args) {
+  if (count < 3 || !args || !args[2]) return L"invalid";
+  const std::wstring_view operation(args[2]);
+  if (operation == L"inspect-for-install") return L"inspect_install";
+  if (operation == L"inspect-for-removal") return L"inspect_removal";
+  if (operation == L"create-service-with-rollback") return L"create_rollback";
+  if (operation == L"create-service") return L"create";
+  if (operation == L"remove") return L"remove";
+  return L"invalid";
+}
+
+struct CognitivaServiceOutcome {
+  DWORD windows_error;
+  const wchar_t* operation;
+  const wchar_t* status;
+  const wchar_t* category;
+};
+
+inline CognitivaServiceOutcome MakeCognitivaServiceOutcome(
+    const wchar_t* operation, DWORD error) {
+  if (error == ERROR_SUCCESS) {
+    return {error, operation, L"success", L"none"};
+  }
+  // Intermediate rollback failures remain separate stage diagnostics; this
+  // final record reports the command's original return value only.
+  const auto kind = ClassifyCognitivaServiceError(L"command", error);
+  return {error, operation, L"failure", CognitivaServiceFailureCategory(kind)};
+}
+
+inline void EmitCognitivaServiceOutcome(const CognitivaServiceOutcome& outcome) {
+  std::fwprintf(stderr,
+                L"COGNITIVA_RESULT version=1 operation=%ls status=%ls "
+                L"category=%ls windows_error=%lu\n",
+                outcome.operation, outcome.status, outcome.category,
+                outcome.windows_error);
+}
+
 // Keep these commands in the existing runner so installation/removal can control
 // services before loading librustdesk.dll or initializing the UI. A Rust-side
 // handler would first require that DLL to load. The header-only implementation
@@ -824,8 +865,13 @@ inline std::optional<DWORD> HandleCommand(const wchar_t* command_line) {
     return GetLastError();
   }
   const DWORD result = RunCommand(count, args);
+  if (IsCognitivaRunner()) {
+    // Keep the Win32 exit code unchanged for WiX and existing callers.
+    EmitCognitivaServiceOutcome(MakeCognitivaServiceOutcome(
+        CognitivaServiceOperationLabel(count, args), result));
+  }
   LocalFree(args);
-  if (result != ERROR_SUCCESS) {
+  if (result != ERROR_SUCCESS && !IsCognitivaRunner()) {
     std::fwprintf(stderr,
                   L"RustDesk service control failed with Windows error %lu\n",
                   result);
