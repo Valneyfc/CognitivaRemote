@@ -1133,8 +1133,12 @@ def main() -> int:
         for issue in issues:
             print(" - " + issue)
         return 1
-    print("Source preflight passed; compilation, runtime and coexistence testing are still required")
-    return 0
+    # Passing source checks does not authorize a distributable MSI. The
+    # preprocessing step treats exit code 0 as permission to generate WiX
+    # resources, so keep the release gate closed until Windows runtime,
+    # coexistence, Authenticode publisher and installer lifecycle are approved.
+    print("Cognitiva Remote MSI packaging BLOCKED: source checks passed, but Windows build, signature and coexistence homologation are not approved")
+    return 1
 
 
 if __name__ == "__main__":
