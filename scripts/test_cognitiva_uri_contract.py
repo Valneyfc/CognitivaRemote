@@ -51,6 +51,19 @@ class CognitivaUriContractTests(unittest.TestCase):
         self.assertFalse(result["session_started"])
         self.assertTrue(result["static_contract_consistent"], result["checks"])
 
+    def test_connection_page_guide_uses_distribution_specific_portal(self):
+        connection_page = (
+            ROOT / "flutter/lib/desktop/pages/connection_page.dart"
+        ).read_text(encoding="utf-8")
+        guide = connection_page.split("void onUsePublicServerGuide() {", 1)[1].split(
+            "\n  }", 1
+        )[0]
+        self.assertIn("bind.mainGetAppNameSync() == 'CognitivaRemote'", guide)
+        self.assertIn("'https://suporte.cognitivasoftware.com.br'", guide)
+        self.assertIn("'https://rustdesk.com/pricing'", guide)
+        self.assertNotIn("mainSetOption", guide)
+        self.assertNotIn("mainSetConfig", guide)
+
     def test_missing_source_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             result = contract.inspect(Path(directory))
