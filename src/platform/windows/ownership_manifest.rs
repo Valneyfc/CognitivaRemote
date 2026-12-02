@@ -493,6 +493,80 @@ pub(super) fn diagnose_partial_update(root: &Path) -> ResultType<RecoveryDiagnos
     Ok(diagnosis)
 }
 
+/// Validate the two durable backup files without restoring any data.
+/// A caller must supply the original, previously recorded manifest digest.
+/// This proves only that the EXE and manifest pair remain unchanged, not that
+/// the entire former installation can be reconstructed.
+pub(super) fn verify_persisted_recovery_pair(
+    backup_root: &Path,
+    expected_manifest_sha256: &str,
+) -> ResultType<()> {
+    const MAX_EXE: u64 = 1024 * 1024 * 1024;
+    const MAX_MANIFEST: u64 = 32 * 1024 * 1024;
+    if !backup_root.is_absolute() || expected_manifest_sha256.len() != 64
+        || !expected_manifest_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        bail!("Cognitiva recovery location or recorded digest is invalid");
+    }
+    let manifest_path = backup_root.join(MANIFEST_FILE);
+    check_regular_ancestors(&manifest_path, backup_root)?;
+    let manifest_meta = fs::symlink_metadata(&manifest_path)?;
+    if !manifest_meta.is_file() || manifest_meta.len() > MAX_MANIFEST {
+        bail!("Cognitiva recovery manifest is missing or oversized");
+    }
+    let bytes = fs::read(&manifest_path)?;
+    let digest = Sha256::digest(&bytes);
+    if format!("{:x}", digest) != expected_manifest_sha256.to_ascii_lowercase() {
+        bail!("Cognitiva persistent recovery manifest digest mismatch");
+    }
+    let manifest: serde_json::Value = serde_json::from_slice(&bytes)?;
+    if manifest["schema_version"].as_u64() != Some(1)
+        || manifest["product"].as_str() != Some("CognitivaRemote")
+        || manifest["kind"].as_str() != Some("source-payload-snapshot")
+    {
+        bail!("Cognitiva recovery manifest identity is invalid");
+    }
+    let list = manifest["files"].as_array()
+        .ok_or_else(|| anyhow!("Cognitiva recovery manifest has no files"))?;
+    let exe = list.iter()
+        .find(|entry| entry["path"].as_str() == Some("CognitivaRemote.exe"))
+        .ok_or_else(|| anyhow!("Cognitiva recovery manifest lacks its main EXE"))?;
+    let expected = exe["sha256"].as_str()
+        .ok_or_else(|| anyhow!("Cognitiva recovery main EXE has no SHA-256"))?;
+    let exe_size = exe["size"].as_u64()
+        .ok_or_else(|| anyhow!("Cognitiva recovery main EXE has no size"))?;
+    if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || exe_size > MAX_EXE
+    {
+        bail!("Cognitiva recovery executable digest or size is invalid");
+    }
+    let exe_path = backup_root.join("CognitivaRemote.exe");
+    check_regular_ancestors(&exe_path, backup_root)?;
+    let exe_info = fs::symlink_metadata(&exe_path)?;
+    if !exe_info.is_file() || exe_info.len() != exe_size {
+        bail!("Cognitiva recovery executable is missing or changed");
+    }
+    let mut source = File::open(&exe_path)?;
+    let mut hash = Sha256::new();
+    let mut read_bytes = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let n = source.read(&mut buffer)?;
+        if n == 0 { break; }
+        read_bytes += n as u64;
+        if read_bytes > exe_size {
+            bail!("Cognitiva recovery executable grew during verification");
+        }
+        hash.update(&buffer[..n]);
+    }
+    if read_bytes != exe_size
+        || format!("{:x}", hash.finalize()) != expected.to_ascii_lowercase()
+    {
+        bail!("Cognitiva recovery executable SHA-256 differs");
+    }
+    Ok(())
+}
+
 /// Look up the original installed executable digest only after a complete
 /// integrity check of the existing installation. This value is used to
 /// verify a temporary protected backup, never to authorize deletion.
