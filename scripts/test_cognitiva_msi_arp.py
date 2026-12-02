@@ -88,6 +88,35 @@ class CognitivaMsiArpTest(unittest.TestCase):
             },
         }))
 
+    def test_cognitiva_unverified_service_process_actions_remain_disabled(self):
+        from pathlib import Path
+        import re
+
+        wxs = (Path(__file__).resolve().parents[1] /
+               "res/msi/Package/Components/RustDesk.wxs").read_text(
+                   encoding="utf-8"
+               )
+        actions = (
+            "CreateStartService",
+            "CreateStartService.SetParam",
+            "TryStopDeleteService",
+            "TryStopDeleteService.SetParam",
+            "TerminateProcesses",
+            "TerminateProcesses.SetParam",
+            "TerminateBrokers",
+            "TerminateBrokers.SetParam",
+        )
+        for action in actions:
+            with self.subTest(action=action):
+                match = re.search(
+                    rf'<Custom Action="{re.escape(action)}"[^>]*Condition="([^"]+)"',
+                    wxs,
+                )
+                self.assertIsNotNone(match)
+                self.assertIn('$(var.Product)', match.group(1))
+                self.assertIn('&lt;&gt;', match.group(1))
+                self.assertIn('CognitivaRemote', match.group(1))
+
     def test_unrelated_custom_clients_keep_upstream_defaults(self):
         custom = preprocess.default_arp_properties("OtherCustomClient")
         self.assertEqual(
