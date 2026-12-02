@@ -465,6 +465,27 @@ inline DWORD VerifyCognitivaAuthenticode(const wchar_t* path,
 // and DeleteService and must never be treated as proof of file ownership.
 // On a clean install, an absent Cognitiva service is expected; on removal,
 // absence does not establish ownership of an installed product.
+// Mutation guard: keep the verified executable file open until the caller
+// finishes its SCM action. This is restricted to the Cognitiva build/profile.
+inline DWORD PrepareCognitivaServiceMutation(const wchar_t* executable,
+                                            FileHandle& file) {
+  const DWORD path_result = VerifyCognitivaInspectionExecutable(executable);
+  if (path_result != ERROR_SUCCESS) return path_result;
+  const DWORD open_result = OpenCognitivaInspectionFile(executable, file);
+  if (open_result != ERROR_SUCCESS) return open_result;
+  return VerifyCognitivaAuthenticode(executable, file.get());
+}
+
+// Compare both service configuration and security before a mutation. These
+// checks cannot prevent privileged SCM changes immediately afterwards.
+inline DWORD VerifyCognitivaMutableService(SC_HANDLE service,
+                                           const std::wstring& expected) {
+  const DWORD config_result =
+      VerifyStableCognitivaServiceConfig(service, expected);
+  if (config_result != ERROR_SUCCESS) return config_result;
+  return VerifyStableCognitivaServiceSecurity(service);
+}
+
 inline DWORD InspectCognitivaService(const wchar_t* name,
                                     const wchar_t* expected_executable,
                                     bool allow_absent) {
@@ -515,6 +536,12 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
                           wcschr(expected_executable, L'"'))) {
     return ERROR_INVALID_PARAMETER;
   }
+  FileHandle verified_file(nullptr, CloseHandle);
+  if (verify_existing) {
+    const DWORD trusted = PrepareCognitivaServiceMutation(
+        expected_executable, verified_file);
+    if (trusted != ERROR_SUCCESS) return trusted;
+  }
   const std::wstring expected_binary_path = verify_existing
       ? L"\"" + std::wstring(expected_executable) + L"\" --service"
       : std::wstring();
@@ -526,14 +553,14 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
   ServiceHandle service(
       OpenServiceW(manager.get(), name,
                    SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE |
-                       (verify_existing ? SERVICE_QUERY_CONFIG : 0)),
+                       (verify_existing ? SERVICE_QUERY_CONFIG | READ_CONTROL : 0)),
       CloseServiceHandle);
   if (!service) {
     const DWORD error = GetLastError();
     return error == ERROR_SERVICE_DOES_NOT_EXIST ? ERROR_SUCCESS : error;
   }
   if (verify_existing) {
-    const DWORD verified = VerifyExistingServiceBinaryPath(
+    const DWORD verified = VerifyCognitivaMutableService(
         service.get(), expected_binary_path);
     if (verified != ERROR_SUCCESS) {
       return verified;
@@ -549,6 +576,11 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
     std::fwprintf(stderr,
                   L"Service did not stop cleanly: Windows error %lu\n", stopped);
   }
+  if (verify_existing) {
+    const DWORD verified = VerifyCognitivaMutableService(
+        service.get(), expected_binary_path);
+    if (verified != ERROR_SUCCESS) return verified;
+  }
   if (DeleteService(service.get())) {
     return ERROR_SUCCESS;
   }
@@ -560,6 +592,11 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
                             bool rollback_on_failure, bool verify_existing) {
   if (!*executable || wcschr(executable, L'"')) {
     return ERROR_INVALID_PARAMETER;
+  }
+  FileHandle verified_file(nullptr, CloseHandle);
+  if (verify_existing) {
+    const DWORD trusted = PrepareCognitivaServiceMutation(executable, verified_file);
+    if (trusted != ERROR_SUCCESS) return trusted;
   }
   const std::wstring binary_path =
       L"\"" + std::wstring(executable) + L"\" --service";
@@ -573,7 +610,9 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   }
   ServiceHandle service(
       CreateServiceW(manager.get(), name, display_name.c_str(),
-                     SERVICE_START | DELETE, SERVICE_WIN32_OWN_PROCESS,
+                     SERVICE_START | DELETE |
+                         (verify_existing ? SERVICE_QUERY_CONFIG | READ_CONTROL : 0),
+                     SERVICE_WIN32_OWN_PROCESS,
                      SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
                      binary_path.c_str(), nullptr,
                      nullptr, nullptr, nullptr, nullptr),
@@ -583,12 +622,12 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   // account, as the previous create-then-start script did.
   if (!service && GetLastError() == ERROR_SERVICE_EXISTS) {
     service.reset(OpenServiceW(manager.get(), name,
-                              SERVICE_START | (verify_existing ? SERVICE_QUERY_CONFIG : 0)));
+                              SERVICE_START | (verify_existing ? SERVICE_QUERY_CONFIG | READ_CONTROL : 0)));
     if (!service) {
       return GetLastError();
     }
     if (verify_existing) {
-      const DWORD verified = VerifyExistingServiceBinaryPath(service.get(), binary_path);
+      const DWORD verified = VerifyCognitivaMutableService(service.get(), binary_path);
       if (verified != ERROR_SUCCESS) {
         return verified;
       }
@@ -596,6 +635,18 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   }
   if (!service) {
     return GetLastError();
+  }
+  if (verify_existing && created) {
+    const DWORD verified = VerifyCognitivaMutableService(service.get(), binary_path);
+    if (verified != ERROR_SUCCESS) {
+      // This handle belongs to a service created by this call. Best-effort
+      // rollback; do not touch any service that merely reused the name.
+      if (!DeleteService(service.get())) {
+        std::fwprintf(stderr, L"Failed to roll back Cognitiva service: %lu\\n",
+                      GetLastError());
+      }
+      return verified;
+    }
   }
   if (StartServiceW(service.get(), 0, nullptr)) {
     return ERROR_SUCCESS;
