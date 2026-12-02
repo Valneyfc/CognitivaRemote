@@ -268,6 +268,32 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva temporary recovery inputs are not individually verified")
 
+    # Durable EXE+manifest recovery pair must be created with the protected
+    # Windows staging ACL, verified by SHA-256, recorded only for Cognitiva,
+    # and diagnosed without automatic restoration or recursive deletion.
+    installer_files = source("src/platform/windows/installer_files.rs")
+    staging = source("src/platform/windows/installer_files/staging.rs")
+    if not (
+        'pub(super) fn preserve_verified_recovery_pair(' in installer_files
+        and 'staging::StagingDirectory::new(&backup_path)?' in installer_files
+        and 'create_protected_file(&dest_path)?' in installer_files
+        and 'crate::update_hash::verify_sha256_reader(&mut target, expected)' in installer_files
+        and 'backup.persist();' in installer_files
+        and 'pub(super) fn persist(&mut self)' in staging
+        and 'if self.persistent {' in staging
+        and 'pub(super) fn verify_persisted_recovery_pair(' in ownership_manifest
+        and 'Cognitiva recovery executable SHA-256 differs' in ownership_manifest
+        and 'let persistent_recovery_path = if app_name == "CognitivaRemote"' in update_body
+        and 'installer_files::preserve_verified_recovery_pair(original, &exe_sha, baseline_sha)' in update_body
+        and 'UpdateRecoveryPath' in update_body
+        and update_body.find('UpdateRecoveryPath /t REG_SZ')
+            < update_body.find('UpdatePending /t REG_SZ')
+        and 'get_reg_of(&subkey, "UpdateRecoveryPath")' in inspect_body
+        and 'ownership_manifest::verify_persisted_recovery_pair(' in inspect_body
+        and 'fs::remove_dir_all' not in ownership_manifest
+    ):
+        problems.append("Cognitiva durable recovery pair is missing or not verified")
+
     # The EXE updater must stage a NEW manifest, copy it after payload files
     # and only then write version metadata. MSI upgrades remain a separate path.
     update_start = windows.find("pub fn update_me(debug: bool) -> ResultType<()> {")
