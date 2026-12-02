@@ -22,6 +22,21 @@ SPEC.loader.exec_module(audit)
 
 
 class CognitivaWindowsIdentityAuditTest(unittest.TestCase):
+    def test_preview_packager_requires_cognitiva_binary(self):
+        preview = (
+            AUDIT_PATH.parents[1] / "scripts/package_cognitiva_windows_preview.py"
+        ).read_text(encoding="utf-8")
+        cmake = (
+            AUDIT_PATH.parents[1] / "flutter/windows/CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn('set(BINARY_NAME "CognitivaRemote")', cmake)
+        self.assertIn('REQUIRED = ("CognitivaRemote.exe", "librustdesk.dll")', preview)
+        self.assertIn('p.name.casefold() == "rustdesk.exe"', preview)
+        self.assertIn('raise ValueError("Upstream RustDesk executable is not allowed in Cognitiva preview")', preview)
+        self.assertIn('"development-preview-not-for-distribution"', preview)
+        self.assertIn("NÃO instalar, distribuir a clientes", preview)
+        self.assertNotIn('REQUIRED = ("rustdesk.exe"', preview)
+
     def test_branded_windows_build_requires_fresh_rust_core(self):
         source = (AUDIT_PATH.parents[1] / "build.py").read_text(encoding="utf-8")
         begin = source.index("    if windows and os.environ.get('COGNITIVA_REMOTE_BUILD') == '1':", source.index("def main():"))
