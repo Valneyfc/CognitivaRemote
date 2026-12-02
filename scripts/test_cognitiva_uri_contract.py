@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Static regressions for the opt-in Cognitiva Remote URI integration."""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "scripts/check_cognitiva_uri_contract.py"
+spec = importlib.util.spec_from_file_location("cognitiva_uri_contract", SOURCE)
+assert spec and spec.loader
+contract = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(contract)
+
+
+class CognitivaUriContractTests(unittest.TestCase):
+    def test_distinct_schemes_and_no_password(self):
+        branded = contract.build_connection_uri(
+            "CognitivaRemote", "123456", "support.example.invalid", "PUBLIC_KEY"
+        )
+        upstream = contract.build_connection_uri(
+            "RustDesk", "123456", "support.example.invalid", "PUBLIC_KEY"
+        )
+        self.assertEqual(
+            branded,
+            "cognitivaremote://connect/123456@support.example.invalid?key=PUBLIC_KEY",
+        )
+        self.assertTrue(upstream.startswith("rustdesk://connect/"))
+        self.assertNotIn("password", branded)
+
+    def test_invalid_input_is_rejected(self):
+        for product, peer, host, key in (
+            ("OtherClient", "123456", "support.example.invalid", "key"),
+            ("CognitivaRemote", "../config", "support.example.invalid", "key"),
+            ("CognitivaRemote", "123456", "localhost/path", "key"),
+            ("CognitivaRemote", "123456", "support.example.invalid", ""),
+            ("CognitivaRemote", "123456", "support.example.invalid", "a\nb"),
+        ):
+            with self.subTest(peer=peer, host=host, product=product):
+                with self.assertRaises(ValueError):
+                    contract.build_connection_uri(product, peer, host, key)
+
+    def test_existing_source_contract_is_read_only(self):
+        result = contract.inspect(ROOT)
+        self.assertEqual(result["schemes"]["CognitivaRemote"], "cognitivaremote")
+        self.assertEqual(result["schemes"]["RustDesk"], "rustdesk")
+        self.assertFalse(result["runtime_verified"])
+        self.assertFalse(result["session_started"])
+        self.assertTrue(result["static_contract_consistent"], result["checks"])
+
+    def test_missing_source_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = contract.inspect(Path(directory))
+        self.assertFalse(result["static_contract_consistent"])
+        self.assertEqual(len(result["missing_sources"]), len(contract.SOURCES))
+
+
+if __name__ == "__main__":
+    unittest.main()
