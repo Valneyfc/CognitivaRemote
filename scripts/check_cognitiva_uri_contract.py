@@ -53,6 +53,7 @@ SOURCES = {
     "msi": "res/msi/Package/Components/Regs.wxs",
     "preprocess": "res/msi/preprocess.py",
     "dart": "flutter/lib/common.dart",
+    "guard": "flutter/lib/common/cognitiva_uri_guard.dart",
     "core": "src/core_main.rs",
     "runner": "flutter/windows/runner/main.cpp",
 }
@@ -71,6 +72,7 @@ def inspect(root: Path) -> dict:
     msi = sources["msi"]
     preprocess = sources["preprocess"]
     dart = sources["dart"]
+    guard = sources["guard"]
     core = sources["core"]
     runner = sources["runner"]
     checks = {
@@ -85,6 +87,15 @@ def inspect(root: Path) -> dict:
             and "options.contains(uri.authority)" in dart
             and 'command = \'--${uri.authority}\'' in dart
             and 'var key = queryParameters["key"];' in dart
+        ),
+        "branded_links_validated_before_handling": (
+            "import 'common/cognitiva_uri_guard.dart';" in dart
+            and "isAllowedCognitivaConnectionUri(uri)" in dart
+            and "bind.mainGetAppNameSync() == 'CognitivaRemote'" in dart
+            and "uri.scheme != 'cognitivaremote'" in guard
+            and "uri.authority != 'connect'" in guard
+            and "params.length != 1 || !params.containsKey('key')" in guard
+            and "uri.hasFragment" in guard
         ),
         "runtime_uri_uses_product_identity": (
             'crate::get_uri_prefix()' in core
