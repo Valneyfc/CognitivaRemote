@@ -127,6 +127,26 @@ class CognitivaUriContractTests(unittest.TestCase):
             setter.index("key: 'api-server', value: config.apiServer"),
         )
 
+    def test_rejected_server_import_does_not_replace_form_fields(self):
+        source = (ROOT / "flutter/lib/common.dart").read_text(encoding="utf-8")
+        start = source.index("Future<bool> setServerConfig(")
+        end = source.index("ColorFilter? svgColor(", start)
+        setter = source[start:end]
+        self.assertIn("if (controllers != null && controllers.length < 4) return false;", setter)
+        self.assertIn("if (errMsgs != null && errMsgs.length < 3) return false;", setter)
+        self.assertLess(
+            setter.index("final apiUri = Uri.tryParse(config.apiServer);"),
+            setter.index("controllers[0].text = config.idServer;"),
+        )
+        self.assertLess(
+            setter.index("errMsgs[1].isNotEmpty"),
+            setter.index("controllers[0].text = config.idServer;"),
+        )
+        self.assertLess(
+            setter.index("controllers[3].text = config.key;"),
+            setter.index("key: 'custom-rendezvous-server', value: config.idServer"),
+        )
+
     def test_missing_source_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             result = contract.inspect(Path(directory))
