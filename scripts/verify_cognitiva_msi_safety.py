@@ -594,6 +594,21 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva MSI support links are not product-scoped")
 
+    # No branded MSI should be able to use Add/Remove Programs metadata to
+    # hide the installation, suppress its uninstall option or spoof support.
+    if not all(
+        needle in preprocess
+        for needle in (
+            "def validate_cognitiva_custom_arp(custom_arp):",
+            '"ARPCOMMENTS",',
+            '"ARPHELPLINK",',
+            '"ARPREADME",',
+            'entry["msi"] not in COGNITIVA_ALLOWED_ARP_PROPERTIES',
+            'if key in COGNITIVA_ARP_LINKS and value != COGNITIVA_ARP_LINKS[key]:',
+            'args.app_name == "CognitivaRemote" and not validate_cognitiva_custom_arp(custom_arp)',
+        )
+    ):
+        problems.append("Branded MSI permits unsafe or unrelated ARP property overrides")
     if not re.search(r'set\(BINARY_NAME\s+"cognitivaremote"\)', cmake, re.I):
         problems.append("Executable is not independently named cognitivaremote.exe")
     if 'LoadLibraryA("librustdesk.dll")' not in native:
