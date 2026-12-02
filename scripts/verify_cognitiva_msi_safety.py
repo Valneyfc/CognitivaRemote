@@ -870,11 +870,19 @@ def blockers(root: Path) -> list[str]:
     outcome_source = service_control[outcome_start:outcome_end] if outcome_start >= 0 and outcome_end > outcome_start else ""
     command_handler = service_control[outcome_end:] if outcome_end >= 0 else ""
     if not (
-        'COGNITIVA_RESULT version=1 operation=%ls status=%ls ' in outcome_source
-        and 'category=%ls windows_error=%lu' in outcome_source
+        'COGNITIVA_RESULT version=2 operation=%ls status=%ls ' in outcome_source
+        and 'category=%ls evidence=%ls windows_error=%lu' in outcome_source
         and 'struct CognitivaServiceOutcome {' in outcome_source
-        and 'return {error, operation, L"success", L"none"};' in outcome_source
-        and 'return {error, operation, L"failure", CognitivaServiceFailureCategory(kind)};' in outcome_source
+        and 'const wchar_t* evidence;' in outcome_source
+        and 'CognitivaServiceOutcomeEvidence(' in outcome_source
+        and 'if (error != ERROR_SUCCESS) return L"not_confirmed";' in outcome_source
+        and all(f'L"{label}"' in outcome_source for label in (
+            "running_observed", "preflight_only", "snapshot_only", "not_confirmed",
+        ))
+        and "const wchar_t* evidence = CognitivaServiceOutcomeEvidence(operation, error);" in outcome_source
+        and "removal_confirmed" not in outcome_source
+        and 'return {error, operation, L"success", L"none", evidence};' in outcome_source
+        and 'return {error, operation, L"failure", CognitivaServiceFailureCategory(kind),' in outcome_source
         and all(f'return L"{item}";' in outcome_source for item in (
             "inspect_install", "inspect_removal", "inspect_recovery", "create_rollback",
             "create", "remove", "invalid",
