@@ -4166,11 +4166,50 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
         Vec::new()
     };
 
+    // Persist a verified pair before elevated file replacement. A pending
+    // retry must keep its original recovery reference; an inaccessible
+    // previous version is never claimed to be backed up.
+    #[cfg(feature = "cognitiva-remote")]
+    let persistent_recovery_path = if app_name == "CognitivaRemote" {
+        if let Some(ref baseline_sha) = previous_baseline_digest {
+            let result = (|| -> ResultType<PathBuf> {
+                let original = std::path::Path::new(&path);
+                let exe_sha = ownership_manifest::verified_original_exe_sha256(original)?;
+                installer_files::preserve_verified_recovery_pair(original, &exe_sha, baseline_sha)
+            })();
+            match result {
+                Ok(path) => {
+                    log::info!("Cognitiva Remote protected recovery pair persisted; recovery remains manual");
+                    Some(path)
+                }
+                Err(error) => {
+                    log::warn!("Cognitiva Remote persistent recovery pair unavailable: {error}");
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     // Persist the last fully checked baseline ONLY for a fresh update.
     // Retrying UpdatePending=1 must never overwrite the earlier recovery
     // reference with an already partially copied package.
     let begin_update_marker =
         if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+            #[cfg(feature = "cognitiva-remote")]
+            let recovery_record = if let Some(recovery_path) = persistent_recovery_path.as_ref() {
+                let safe_path = installer_shell::path_for_cmd_environment(recovery_path)?;
+                format!(
+                    "reg add {subkey} /f /v UpdateRecoveryPath /t REG_SZ /d \\"{safe_path}\\" || exit /b 31"
+                )
+            } else if get_reg_of(&subkey, "UpdatePending").is_empty() {
+                "reg delete {subkey} /v UpdateRecoveryPath /f > nul 2>&1".to_owned()
+            } else {
+                String::new()
+            };
             #[cfg(feature = "cognitiva-remote")]
             let baseline_record = if let Some(digest) = previous_baseline_digest.as_ref() {
                 format!(
@@ -4187,7 +4226,7 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
             #[cfg(not(feature = "cognitiva-remote"))]
             let baseline_record = String::new();
             format!(
-                "{baseline_record}\r\nreg add {subkey} /f /v UpdatePending /t REG_SZ /d 1 || exit /b 26"
+                "{recovery_record}\r\n{baseline_record}\r\nreg add {subkey} /f /v UpdatePending /t REG_SZ /d 1 || exit /b 26"
             )
         } else {
             String::new()
