@@ -18,6 +18,7 @@ SOURCES = {
     "runner": "flutter/windows/runner/main.cpp",
     "windows": "src/platform/windows.rs",
     "msi": "res/msi/Package/Components/RustDesk.wxs",
+    "regs": "res/msi/Package/Components/Regs.wxs",
     "preprocess": "res/msi/preprocess.py",
     "core": "src/core_main.rs",
     "updater": "src/updater.rs",
@@ -31,7 +32,7 @@ def scan(root: Path) -> dict:
     for key, relative in SOURCES.items():
         try:
             sources[key] = (root / relative).read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as exc:
+        except (OSError, UnicodeError):
             # Missing or unreadable inputs are a failed check, not success by
             # absence. Do not leak absolute host paths into audit reports.
             sources[key] = ""
@@ -41,6 +42,7 @@ def scan(root: Path) -> dict:
     runner = sources["runner"]
     windows = sources["windows"]
     msi = sources["msi"]
+    regs = sources["regs"]
     preprocess = sources["preprocess"]
     core = sources["core"]
     updater = sources["updater"]
@@ -66,11 +68,8 @@ def scan(root: Path) -> dict:
         ),
         "separate_registry_paths_reviewed": (
             "COGNITIVA_REGISTRY_ROOT" in windows
-            and 'Key="Software\\\\$(var.Product)\\\\InstallState\\\\$(var.Product)"' in
-            sources.get("regs", "")
-        ) if "regs" in sources else (
-            "COGNITIVA_REGISTRY_ROOT" in windows
             and 'format!("{HKLM_PREFIX}{COGNITIVA_REGISTRY_ROOT}")' in windows
+            and 'Key="Software\\\\$(var.Product)\\\\InstallState\\\\$(var.Product)"' in regs
         ),
         "upstream_license_preserved": (
             'license_content.replace("RustDesk", app_name)' not in preprocess
