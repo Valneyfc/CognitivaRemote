@@ -4855,12 +4855,22 @@ fn service_control_command(operation: &str, exe: &str, installed_now: bool) -> R
             .to_str()
             .ok_or_else(|| anyhow!("Current executable path is not valid Unicode"))?;
         if !current.eq_ignore_ascii_case(exe) {
+            // The Cognitiva uninstall must not fall back to an unchecked
+            // sc stop/delete against a service with an unverified owner.
+            if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+                bail!("Cannot control Cognitiva service from a different executable");
+            }
             log::debug!("Keeping legacy service commands for a different installed executable");
             return Ok(legacy);
         }
     }
     validate_install_value(exe)?;
-    let executable_argument = if is_create {
+    let executable_argument = if is_create
+        || (operation == "remove"
+            && cfg!(feature = "cognitiva-remote")
+            && app_name == "CognitivaRemote")
+    {
+        // A Cognitiva removal must match the SCM binary path before stop/delete.
         format!(" \"{exe}\"")
     } else {
         String::new()
