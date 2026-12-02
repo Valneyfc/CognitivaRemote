@@ -1026,30 +1026,52 @@ inline const wchar_t* CognitivaServiceOperationLabel(int count,
   return L"invalid";
 }
 
+// Final command outcome contract v2. Separate return status from evidence:
+// service deletion is asynchronous, inspections do not install anything,
+// and a successful recovery snapshot does not mean the service was repaired.
 struct CognitivaServiceOutcome {
   DWORD windows_error;
   const wchar_t* operation;
   const wchar_t* status;
   const wchar_t* category;
+  const wchar_t* evidence;
 };
+
+inline const wchar_t* CognitivaServiceOutcomeEvidence(
+    const wchar_t* operation, DWORD error) {
+  if (error != ERROR_SUCCESS) return L"not_confirmed";
+  if (std::wcscmp(operation, L"create") == 0 ||
+      std::wcscmp(operation, L"create_rollback") == 0)
+    return L"running_observed";
+  if (std::wcscmp(operation, L"inspect_install") == 0 ||
+      std::wcscmp(operation, L"inspect_removal") == 0)
+    return L"preflight_only";
+  if (std::wcscmp(operation, L"inspect_recovery") == 0)
+    return L"snapshot_only";
+  // A missing service and an accepted DeleteService request both return 0;
+  // never claim either removal completed based solely on the return code.
+  return L"not_confirmed";
+}
 
 inline CognitivaServiceOutcome MakeCognitivaServiceOutcome(
     const wchar_t* operation, DWORD error) {
+  const wchar_t* evidence = CognitivaServiceOutcomeEvidence(operation, error);
   if (error == ERROR_SUCCESS) {
-    return {error, operation, L"success", L"none"};
+    return {error, operation, L"success", L"none", evidence};
   }
   // Intermediate rollback failures remain separate stage diagnostics; this
   // final record reports the command's original return value only.
   const auto kind = ClassifyCognitivaServiceError(L"command", error);
-  return {error, operation, L"failure", CognitivaServiceFailureCategory(kind)};
+  return {error, operation, L"failure", CognitivaServiceFailureCategory(kind),
+          evidence};
 }
 
 inline void EmitCognitivaServiceOutcome(const CognitivaServiceOutcome& outcome) {
   std::fwprintf(stderr,
-                L"COGNITIVA_RESULT version=1 operation=%ls status=%ls "
-                L"category=%ls windows_error=%lu\n",
+                L"COGNITIVA_RESULT version=2 operation=%ls status=%ls "
+                L"category=%ls evidence=%ls windows_error=%lu\n",
                 outcome.operation, outcome.status, outcome.category,
-                outcome.windows_error);
+                outcome.evidence, outcome.windows_error);
 }
 
 // Keep these commands in the existing runner so installation/removal can control
