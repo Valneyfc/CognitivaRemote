@@ -64,6 +64,22 @@ class CognitivaUriContractTests(unittest.TestCase):
         self.assertNotIn("mainSetOption", guide)
         self.assertNotIn("mainSetConfig", guide)
 
+    def test_logo_and_icon_are_scoped_to_cognitiva_distribution(self):
+        common = (ROOT / "flutter/lib/common.dart").read_text(encoding="utf-8")
+        start = common.index("bool get isCognitivaRemoteDistribution =>")
+        end = common.index("var imcomingOnlyHomeSize", start)
+        scoped_assets = common[start:end]
+        self.assertIn("!bind.isCustomClient()", scoped_assets)
+        self.assertIn("bind.mainGetAppNameSync() == 'CognitivaRemote'", scoped_assets)
+        self.assertIn(
+            "isCognitivaRemoteDistribution ? const _CognitivaLogo() : const _Logo()",
+            scoped_assets,
+        )
+        self.assertIn("if (isCognitivaRemoteDistribution)", scoped_assets)
+        self.assertIn("'assets/cognitiva_remote_icon.svg'", scoped_assets)
+        self.assertIn("return Image.asset('assets/icon.png'", scoped_assets)
+        self.assertNotIn("if (!bind.isCustomClient())", scoped_assets)
+
     def test_missing_source_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             result = contract.inspect(Path(directory))
