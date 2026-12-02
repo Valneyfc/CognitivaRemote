@@ -562,10 +562,10 @@ def blockers(root: Path) -> list[str]:
         ("CognitivaInspectServiceForRemoval", "inspect-for-removal", 'Before="RemoveFiles"'),
     ):
         declaration = re.search(
-            rf'<CustomAction\\s+Id="{action}"\\b[^>]*>', msi, re.S
+            rf'<CustomAction\s+Id="{action}"[^>]*>', msi, re.S
         )
         sequence = re.search(
-            rf'<Custom\\s+Action="{action}"\\b[^>]*>', msi, re.S
+            rf'<Custom\s+Action="{action}"[^>]*>', msi, re.S
         )
         if not declaration or not sequence or not all(
             marker in declaration.group(0) for marker in (
