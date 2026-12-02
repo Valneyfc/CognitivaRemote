@@ -1,0 +1,61 @@
+# RemoteSuporte (Laravel) — caminhos relativos a saas/remotesuporte/
+# Segredos, credenciais e dados locais. Não remover sem revisão de segurança.
+/.env
+/.env.*
+!/.env.example
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/auth.json
+/.npmrc
+/.phpunit.result.cache
+/phpunit.cache
+/.phpunit.cache/
+/.phpactor.json
+
+# Dependências, artefatos compilados e dados de execução
+/vendor/
+/node_modules/
+/public/build/
+/public/hot
+/public/storage
+/storage/
+/bootstrap/cache/*.php
+/database/*.sqlite
+/database/*.sqlite-*
+/database/*.db
+/database/*.db-*
+/coverage/
+/build/
+
+# Backups, dumps e exportações
+*.bak
+*.backup
+*.old
+*.sql
+*.sql.gz
+*.dump
+*.tar
+*.tar.gz
+*.zip
+*.log
+/docs/*.bak
+/docs/*.bak.*
+*.log.*
+
+# Credenciais e arquivos locais da VPS
+/.git
+/.htaccess
+/.user.ini
+/index.html
+/404.html
+/502.html
+/.idea/
+/.vscode/
+/.cursor/
+/.codex/
+.DS_Store
+Thumbs.db
+
+# Arquivos de origem são incluídos apenas após revisão de segurança.
