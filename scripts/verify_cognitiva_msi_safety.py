@@ -876,7 +876,7 @@ def blockers(root: Path) -> list[str]:
         and 'return {error, operation, L"success", L"none"};' in outcome_source
         and 'return {error, operation, L"failure", CognitivaServiceFailureCategory(kind)};' in outcome_source
         and all(f'return L"{item}";' in outcome_source for item in (
-            "inspect_install", "inspect_removal", "create_rollback",
+            "inspect_install", "inspect_removal", "inspect_recovery", "create_rollback",
             "create", "remove", "invalid",
         ))
         and "const DWORD result = RunCommand(count, args);" in command_handler
@@ -951,6 +951,30 @@ def blockers(root: Path) -> list[str]:
         and 'L"delete_completed"' not in removal
     ):
         problems.append("Cognitiva bounded SCM observation or pending deletion guard missing")
+
+    # Diagnostics for stalled services are read-only, identity-scoped and
+    # available only through the branded runner; never auto-repair the SCM.
+    recovery_start = service_control.find("inline const wchar_t* CognitivaRecoveryStateLabel(")
+    recovery_end = service_control.find("// Fixed stage identifiers only:", recovery_start)
+    recovery = service_control[recovery_start:recovery_end] if recovery_start >= 0 and recovery_end > recovery_start else ""
+    if not (
+        "inline DWORD InspectCognitivaRecovery(" in recovery
+        and "InspectCognitivaService(name, executable, false)" in recovery
+        and "SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS |" in recovery
+        and "VerifyStableCognitivaServiceConfig(service.get(), expected)" in recovery
+        and "VerifyStableCognitivaServiceSecurity(service.get())" in recovery
+        and "QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO," in recovery
+        and "COGNITIVA_RECOVERY version=1 state=%ls action=%ls" in recovery
+        and "checkpoint=%lu wait_hint_ms=%lu" in recovery
+        and not any(item in recovery for item in (
+            "ControlService(", "StartServiceW(", "DeleteService(",
+            "CreateServiceW(", "ChangeServiceConfigW(", "Sleep(",
+        ))
+        and 'operation == L"inspect-recovery"' in service_control
+        and "InspectCognitivaRecovery(args[3], args[4])" in service_control
+        and 'return L"inspect_recovery";' in service_control
+    ):
+        problems.append("Cognitiva scoped read-only recovery diagnostics are missing or unsafe")
 
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
