@@ -4142,8 +4142,13 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
     // BEFORE terminating existing windows. Invalid updates must not interrupt
     // the currently running application. The elevated script still performs
     // its own process termination immediately before replacing files.
-    kill_process_by_pids(&app_exe_name, main_window_pids)?;
-    kill_process_by_pids(&app_exe_name, tray_pids)?;
+    // For Cognitiva, the verified elevated BAT is responsible for stopping
+    // processes after UAC consent. Do not close the running UI if elevation is
+    // cancelled or if the protected manifest staging fails.
+    if !(cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote") {
+        kill_process_by_pids(&app_exe_name, main_window_pids)?;
+        kill_process_by_pids(&app_exe_name, tray_pids)?;
+    }
 
     // We do not try to remove all files in the old version.
     // Because I don't know whether additional files will be installed here after installation, such as drivers.
