@@ -737,6 +737,30 @@ def blockers(root: Path) -> list[str]:
     )):
         problems.append("Cognitiva MSI stable service configuration check is missing")
 
+    # Service ownership and access control must be inspected, not modified.
+    # Refuse service records whose DACL permits untrusted principals to
+    # reconfigure, stop, delete, or change service permissions.
+    if not all(marker in service_control for marker in (
+        'inline DWORD ReadCognitivaServiceSecurity(',
+        'QueryServiceObjectSecurity(',
+        'OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION',
+        'GetSecurityDescriptorOwner(',
+        'WinLocalSystemSid',
+        'WinBuiltinAdministratorsSid',
+        'GetSecurityDescriptorDacl(',
+        'IsValidAcl(dacl)',
+        'GetAce(dacl, i, &ace)',
+        'ACCESS_ALLOWED_ACE_TYPE',
+        'SERVICE_CHANGE_CONFIG | SERVICE_STOP',
+        'WRITE_DAC | WRITE_OWNER | DELETE',
+        'MapGenericMask(&mask, &service_rights)',
+        'ReadCognitivaServiceSecurity(service, first)',
+        'ReadCognitivaServiceSecurity(service, second)',
+        'VerifyStableCognitivaServiceSecurity(service.get())',
+        'SERVICE_QUERY_CONFIG | READ_CONTROL',
+    )):
+        problems.append("Cognitiva MSI service owner/DACL read-only preflight is missing")
+
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
     if not all(marker in service_control for marker in (
