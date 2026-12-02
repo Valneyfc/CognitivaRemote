@@ -76,7 +76,7 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         )
         self.assertIn("VerifyExistingServiceBinaryPath(", header)
         self.assertIn("QueryServiceConfigW(service, configuration", header)
-        self.assertIn("SERVICE_START | (verify_existing ? SERVICE_QUERY_CONFIG : 0)", header)
+        self.assertIn("SERVICE_START | (verify_existing ? SERVICE_QUERY_CONFIG | READ_CONTROL : 0)", header)
         self.assertIn("_wcsicmp(configuration->lpBinaryPathName, expected.c_str())", header)
         self.assertIn("return ERROR_ACCESS_DENIED;", header)
         self.assertIn("if (verify_existing) {", header)
@@ -91,7 +91,7 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         end = header.index("inline DWORD InstallService(", start)
         removal = header[start:end]
         self.assertIn("SERVICE_QUERY_CONFIG", removal)
-        verify_at = removal.index("VerifyExistingServiceBinaryPath(")
+        verify_at = removal.index("VerifyCognitivaMutableService(")
         stop_at = removal.index("StopService(service.get())")
         delete_at = removal.index("DeleteService(service.get())")
         self.assertLess(verify_at, stop_at)
@@ -324,6 +324,53 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
             inspect.index("VerifyStableCognitivaServiceConfig(service.get(), expected)"),
             inspect.index("VerifyStableCognitivaServiceSecurity(service.get())"),
         )
+
+    def test_cognitiva_service_mutations_recheck_identity_and_acl(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        helper = header[header.index("inline DWORD PrepareCognitivaServiceMutation("):
+                        header.index("inline DWORD InspectCognitivaService(")]
+        for item in (
+            "VerifyCognitivaInspectionExecutable(executable)",
+            "OpenCognitivaInspectionFile(executable, file)",
+            "VerifyCognitivaAuthenticode(executable, file.get())",
+            "VerifyStableCognitivaServiceConfig(service, expected)",
+            "VerifyStableCognitivaServiceSecurity(service)",
+        ):
+            self.assertIn(item, helper)
+
+        removal = header[header.index("inline DWORD RemoveService("):
+                         header.index("inline DWORD InstallService(")]
+        self.assertIn("if (verify_existing)", removal)
+        self.assertIn("FileHandle verified_file(nullptr, CloseHandle);", removal)
+        self.assertIn("PrepareCognitivaServiceMutation(", removal)
+        self.assertIn("SERVICE_QUERY_CONFIG | READ_CONTROL", removal)
+        self.assertEqual(removal.count("VerifyCognitivaMutableService("), 2)
+        self.assertLess(
+            removal.index("PrepareCognitivaServiceMutation("),
+            removal.index("StopService(service.get())"),
+        )
+        self.assertLess(
+            removal.rindex("VerifyCognitivaMutableService("),
+            removal.index("DeleteService(service.get())"),
+        )
+
+        installation = header[header.index("inline DWORD InstallService("):
+                              header.index("// This guard runs before")]
+        self.assertIn("PrepareCognitivaServiceMutation(executable, verified_file)", installation)
+        self.assertIn("SERVICE_QUERY_CONFIG | READ_CONTROL", installation)
+        self.assertEqual(installation.count("VerifyCognitivaMutableService("), 2)
+        self.assertLess(
+            installation.index("PrepareCognitivaServiceMutation("),
+            installation.index("CreateServiceW("),
+        )
+        self.assertLess(
+            installation.rindex("VerifyCognitivaMutableService("),
+            installation.index("StartServiceW("),
+        )
+        self.assertIn("if (verify_existing && created)", installation)
+        self.assertIn("if (!DeleteService(service.get()))", installation)
 
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
