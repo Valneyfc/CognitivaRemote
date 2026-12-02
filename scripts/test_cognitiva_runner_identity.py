@@ -481,10 +481,11 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
             'return L"invalid";',
             "struct CognitivaServiceOutcome {",
             "DWORD windows_error;",
-            'return {error, operation, L"success", L"none"};',
-            'return {error, operation, L"failure", CognitivaServiceFailureCategory(kind)};',
-            'COGNITIVA_RESULT version=1 operation=%ls status=%ls ',
-            "category=%ls windows_error=%lu",
+            "const wchar_t* evidence;",
+            'return {error, operation, L"success", L"none", evidence};',
+            'return {error, operation, L"failure", CognitivaServiceFailureCategory(kind),',
+            'COGNITIVA_RESULT version=2 operation=%ls status=%ls ',
+            "category=%ls evidence=%ls windows_error=%lu",
         ):
             self.assertIn(marker, structured)
         for forbidden in ("std::wstring(args[", "args[4]", "GetCommandLineW(",
@@ -501,6 +502,30 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         )
         self.assertIn("if (result != ERROR_SUCCESS && !IsCognitivaRunner())", dispatch)
         self.assertIn("return result;", dispatch)
+
+    def test_outcome_evidence_separates_success_from_completion(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        begin = header.index("struct CognitivaServiceOutcome {")
+        end = header.index("// Keep these commands in the existing runner", begin)
+        outcome = header[begin:end]
+        self.assertIn("CognitivaServiceOutcomeEvidence(", outcome)
+        self.assertIn('if (error != ERROR_SUCCESS) return L"not_confirmed";', outcome)
+        for tag in ("running_observed", "preflight_only", "snapshot_only",
+                    "not_confirmed"):
+            self.assertIn('L"' + tag + '"', outcome)
+        for operation in ("create", "create_rollback", "inspect_install",
+                          "inspect_removal", "inspect_recovery"):
+            self.assertIn('L"' + operation + '"', outcome)
+        self.assertIn("const wchar_t* evidence = CognitivaServiceOutcomeEvidence(operation, error);", outcome)
+        self.assertIn('return {error, operation, L"success", L"none", evidence};', outcome)
+        self.assertIn('COGNITIVA_RESULT version=2 operation=%ls status=%ls', outcome)
+        self.assertIn("category=%ls evidence=%ls windows_error=%lu", outcome)
+        self.assertNotIn("removal_confirmed", outcome)
+        for forbidden in ("DeleteService(", "CreateServiceW(", "ControlService(",
+                          "StartServiceW(", "GetCommandLineW("):
+            self.assertNotIn(forbidden, outcome)
 
     def test_partial_service_outcomes_dont_claim_completed_deletion(self):
         header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
