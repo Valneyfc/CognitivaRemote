@@ -813,6 +813,30 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva service rollback may delete an unverified or reused service")
 
+    # Error reporting must use fixed diagnostic stages and numeric Windows
+    # codes, without forwarding untrusted paths or arbitrary command content.
+    diagnostic_start = service_control.find("inline DWORD CognitivaServiceFailure(")
+    diagnostic_end = service_control.find("inline DWORD RemoveService(", diagnostic_start)
+    diagnostic = service_control[diagnostic_start:diagnostic_end] if diagnostic_start >= 0 and diagnostic_end > diagnostic_start else ""
+    if not (
+        "COGNITIVA_SERVICE stage=%ls windows_error=%lu" in diagnostic
+        and "if (error != ERROR_SUCCESS)" in diagnostic
+        and not any(forbidden in diagnostic for forbidden in (
+            "GetCommandLineW(", "expected_executable", "binary_path",
+            "password", "token", "FormatMessageW(",
+        ))
+        and all(f'CognitivaServiceFailure(L"{stage}"' in removal for stage in (
+            "remove.preflight", "remove.scm_open", "remove.service_open",
+            "remove.before_stop", "remove.stop", "remove.before_delete", "remove.delete",
+        ))
+        and all(f'CognitivaServiceFailure(L"{stage}"' in installation for stage in (
+            "install.preflight", "install.scm_open", "install.reuse_open",
+            "install.reuse_verify", "install.create", "install.created_verify",
+            "install.rollback", "install.start",
+        ))
+    ):
+        problems.append("Cognitiva service diagnostic stages missing or unsafe")
+
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
     if not all(marker in service_control for marker in (
