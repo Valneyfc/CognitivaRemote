@@ -709,13 +709,33 @@ def blockers(root: Path) -> list[str]:
     if not all(marker in service_control for marker in (
         'inline DWORD InspectCognitivaService(',
         'SERVICE_QUERY_CONFIG',
-        'VerifyExistingServiceBinaryPath(service.get(), expected)',
+        'VerifyStableCognitivaServiceConfig(service.get(), expected)',
         'allow_absent && error == ERROR_SERVICE_DOES_NOT_EXIST',
         'operation == L"inspect-for-install"',
         'operation == L"inspect-for-removal"',
         'IsCognitivaRunner() && count == kInstallArgumentCount',
     )):
         problems.append("Cognitiva read-only MSI service preflight is missing")
+
+    # The read-only MSI inspection must reject service configuration changes
+    # observed between two independent SCM queries. This is detection, not
+    # an SCM configuration lock or an authorization for follow-on operations.
+    if not all(marker in service_control for marker in (
+        'struct CognitivaServiceSnapshot {',
+        'inline DWORD ReadCognitivaServiceSnapshot(',
+        'inline DWORD VerifyStableCognitivaServiceConfig(',
+        'std::vector<QUERY_SERVICE_CONFIGW> storage(',
+        'ReadCognitivaServiceSnapshot(service, first)',
+        'ReadCognitivaServiceSnapshot(service, second)',
+        'SERVICE_WIN32_OWN_PROCESS',
+        'first.account != second.account',
+        'first.dependencies != second.dependencies',
+        'first.start_type != second.start_type',
+        'first.error_control != second.error_control',
+        'return ERROR_RETRY;',
+        'VerifyStableCognitivaServiceConfig(service.get(), expected)',
+    )):
+        problems.append("Cognitiva MSI stable service configuration check is missing")
 
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
