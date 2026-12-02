@@ -124,7 +124,7 @@ class CognitivaUriContractTests(unittest.TestCase):
         )
         self.assertLess(
             setter.index("apiUri.hasFragment"),
-            setter.index("key: 'api-server', value: config.apiServer"),
+            setter.index("await bind.mainSetOption("),
         )
 
     def test_rejected_server_import_does_not_replace_form_fields(self):
@@ -143,9 +143,38 @@ class CognitivaUriContractTests(unittest.TestCase):
             setter.index("controllers[0].text = config.idServer;"),
         )
         self.assertLess(
-            setter.index("controllers[3].text = config.key;"),
-            setter.index("key: 'custom-rendezvous-server', value: config.idServer"),
+            setter.index("await bind.mainSetOption(key: keys[i], value: values[i]);"),
+            setter.index("controllers[0].text = config.idServer;"),
         )
+
+    def test_cognitiva_server_import_verifies_and_recovers_partial_write(self):
+        source = (ROOT / "flutter/lib/common.dart").read_text(encoding="utf-8")
+        start = source.index("Future<bool> setServerConfig(")
+        end = source.index("ColorFilter? svgColor(", start)
+        setter = source[start:end]
+        for marker in (
+            "if (isCognitivaRemoteDistribution) {",
+            "if (isOptionFixed(key)) return false;",
+            "previous.add(bind.mainGetOptionSync(key: key));",
+            "await bind.mainSetOption(key: keys[i], value: values[i]);",
+            "bind.mainGetOptionSync(key: keys[i]) != values[i]",
+            "for (var i = attempted; i >= 0; i--)",
+            "await bind.mainSetOption(key: keys[i], value: previous[i]);",
+            "bind.mainGetOptionSync(key: keys[i]) != previous[i]",
+            "if (!restored)",
+            "return false;",
+            "Keep the original sequential storage for upstream",
+        ):
+            self.assertIn(marker, setter)
+        self.assertLess(
+            setter.index("previous.add(bind.mainGetOptionSync(key: key));"),
+            setter.index("await bind.mainSetOption(key: keys[i], value: values[i]);"),
+        )
+        self.assertLess(
+            setter.index("await bind.mainSetOption(key: keys[i], value: previous[i]);"),
+            setter.index("controllers[0].text = config.idServer;"),
+        )
+        self.assertNotIn("debugPrint(config.key)", setter)
 
     def test_missing_source_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
