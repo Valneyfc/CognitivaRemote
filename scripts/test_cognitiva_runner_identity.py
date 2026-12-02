@@ -124,7 +124,7 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         end = header.index("inline DWORD RemoveService(", start)
         inspect = header[start:end]
         self.assertIn("SERVICE_QUERY_CONFIG", inspect)
-        self.assertIn("VerifyExistingServiceBinaryPath(service.get(), expected)", inspect)
+        self.assertIn("VerifyStableCognitivaServiceConfig(service.get(), expected)", inspect)
         self.assertIn("allow_absent && error == ERROR_SERVICE_DOES_NOT_EXIST", inspect)
         for forbidden in ("StartServiceW(", "StopService(", "DeleteService(", "CreateServiceW("):
             self.assertNotIn(forbidden, inspect)
@@ -253,6 +253,41 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
             "VerifyCognitivaAuthenticode(expected_executable, file.get())",
             inspect_body,
         )
+
+    def test_read_only_inspection_detects_scm_configuration_changes(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("struct CognitivaServiceSnapshot {")
+        end = header.index("inline bool IsCognitivaExecutablePath(", start)
+        source = header[start:end]
+        for marker in (
+            "std::wstring binary_path;",
+            "std::wstring account;",
+            "std::wstring load_order_group;",
+            "std::vector<wchar_t> dependencies;",
+            "std::vector<QUERY_SERVICE_CONFIGW> storage(",
+            "ReadCognitivaServiceSnapshot(service, first)",
+            "ReadCognitivaServiceSnapshot(service, second)",
+            "first.binary_path != second.binary_path",
+            "first.account != second.account",
+            "first.load_order_group != second.load_order_group",
+            "first.dependencies != second.dependencies",
+            "first.service_type != second.service_type",
+            "first.start_type != second.start_type",
+            "first.error_control != second.error_control",
+            "return ERROR_RETRY;",
+        ):
+            self.assertIn(marker, source)
+        self.assertLess(
+            source.index("ReadCognitivaServiceSnapshot(service, first)"),
+            source.index("ReadCognitivaServiceSnapshot(service, second)"),
+        )
+        inspect = header[header.index("inline DWORD InspectCognitivaService("):
+                         header.index("inline DWORD RemoveService(")]
+        self.assertIn("VerifyStableCognitivaServiceConfig(service.get(), expected)", inspect)
+        for forbidden in ("StartServiceW(", "StopService(", "DeleteService(", "ChangeServiceConfigW("):
+            self.assertNotIn(forbidden, inspect)
 
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
