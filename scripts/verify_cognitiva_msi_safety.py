@@ -554,6 +554,34 @@ def blockers(root: Path) -> list[str]:
         ):
             problems.append(f"Unverified Cognitiva MSI service/process action: {action}")
 
+    # Staged MSI-to-runner probes must remain impossible to execute until
+    # installation/removal transaction ownership and sequencing are reviewed.
+    # This checks declarations AND sequence conditions, not runtime behavior.
+    for action, operation, placement in (
+        ("CognitivaInspectServiceForInstall", "inspect-for-install", 'After="InstallFiles"'),
+        ("CognitivaInspectServiceForRemoval", "inspect-for-removal", 'Before="RemoveFiles"'),
+    ):
+        declaration = re.search(
+            rf'<CustomAction\\s+Id="{action}"\\b[^>]*>', msi, re.S
+        )
+        sequence = re.search(
+            rf'<Custom\\s+Action="{action}"\\b[^>]*>', msi, re.S
+        )
+        if not declaration or not sequence or not all(
+            marker in declaration.group(0) for marker in (
+                'FileRef="App.exe"',
+                f'--service-control {operation}',
+                '&quot;CognitivaRemote&quot;',
+                '[INSTALLFOLDER_INNER]CognitivaRemote.exe',
+                'Return="check"',
+            )
+        ) or not all(
+            marker in sequence.group(0) for marker in (
+                placement, 'Condition="0"'
+            )
+        ):
+            problems.append(f"Cognitiva MSI read-only service probe is missing or enabled: {action}")
+
     # Re-running the WiX preprocessor must not produce different component
     # GUIDs for the same product and component Id.
     if not (
