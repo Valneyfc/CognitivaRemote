@@ -41,7 +41,12 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
   double? get height => bind.isIncomingOnly() ? null : em * 3;
 
   void onUsePublicServerGuide() {
-    const url = "https://rustdesk.com/pricing";
+    // Commercial guidance belongs to the current distribution. Keep the
+    // original RustDesk guide for upstream/custom clients, and never imply
+    // that the Cognitiva portal configures HBBS/HBBR automatically.
+    final url = bind.mainGetAppNameSync() == 'CognitivaRemote'
+        ? 'https://suporte.cognitivasoftware.com.br'
+        : 'https://rustdesk.com/pricing';
     canLaunchUrlString(url).then((can) {
       if (can) {
         launchUrlString(url);
