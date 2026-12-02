@@ -676,6 +676,19 @@ def blockers(root: Path) -> list[str]:
         and 'IsCognitivaExecutablePath(args[4])' in service_control
     ):
         problems.append("Native Cognitiva service-control guard is missing or not compile-scoped")
+    # Future MSI service operations must first use a read-only, product-scoped
+    # SCM check. This does not enable any custom action or authorize packaging.
+    if not all(marker in service_control for marker in (
+        'inline DWORD InspectCognitivaService(',
+        'SERVICE_QUERY_CONFIG',
+        'VerifyExistingServiceBinaryPath(service.get(), expected)',
+        'allow_absent && error == ERROR_SERVICE_DOES_NOT_EXIST',
+        'operation == L"inspect-for-install"',
+        'operation == L"inspect-for-removal"',
+        'IsCognitivaRunner() && count == kInstallArgumentCount',
+    )):
+        problems.append("Cognitiva read-only MSI service preflight is missing")
+
     # Keep the upstream rustdesk:// registration separate from the
     # cognitivaremote:// handler; the SaaS currently opens only RustDesk.
     # Source markers are an integration guard, not proof of runtime routing.
