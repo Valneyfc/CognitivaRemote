@@ -413,3 +413,13 @@ Foi incluída `preflight_update_auxiliary_destinations()` em `src/platform/windo
 **Limite:** por ser uma inspeção antes do handoff, ainda não elimina uma substituição concorrente dos caminhos após a checagem (TOCTOU). A cópia continua por `XCOPY` e `copy`; uma proteção completa exigirá uma estratégia de escrita vinculada a handles seguros e validação do destino no próprio processo elevado. Não há rollback automático nem liberação do instalador. Compilação, execução e homologação permanecem pendentes.
 
 - 2026-12-01: adicionada verificação não destrutiva dos destinos intermediários de EXE e broker antes da elevação do atualizador Cognitiva.
+
+## Windows EXE: preservação da interface antes da elevação na atualização
+
+A revisão do fluxo `update_me()` constatou que a integração do manifesto de atualização, sua validação de destinos, o registro `UpdatePending`, a conferência pós-atualização e a atualização posterior dos metadados já existiam na branch. A lacuna corrigida nesta etapa foi a interrupção prematura de processos da interface: chamadas Rust a `kill_process_by_pids()` podiam encerrar janelas antes do preparo completo do manifesto e da aprovação de elevação pelo UAC.
+
+Agora, no perfil `cognitiva-remote` com identidade `CognitivaRemote`, as chamadas Rust de encerramento antecipado são ignoradas. O comando `taskkill` permanece no script de atualização elevado, depois da preparação protegida do manifesto e após a elevação. O RustDesk original mantém sua sequência anterior. O preflight estático em `scripts/verify_cognitiva_msi_safety.py` exige essa ordem.
+
+Limitações: ainda há possível interrupção caso o script elevado inicie e uma etapa de cópia falhe, sem rollback transacional; a existência do manifesto não autoriza exclusão e verificações prévias de caminhos não eliminam ataques de substituição concorrente (TOCTOU). Nenhum build, teste de execução, homologação ou publicação foi realizado nesta alteração.
+
+- 2026-12-01: atualização Cognitiva adia o encerramento dos processos da interface até o script elevado, protegendo contra falha prévia ou cancelamento do UAC.
