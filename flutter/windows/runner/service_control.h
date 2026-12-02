@@ -223,7 +223,7 @@ inline DWORD ReadCognitivaServiceSecurity(SC_HANDLE service,
       !dacl_present || !dacl || !IsValidAcl(dacl)) {
     return ERROR_ACCESS_DENIED;
   }
-  const GENERIC_MAPPING service_rights = {
+  GENERIC_MAPPING service_rights = {
       READ_CONTROL | SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS |
           SERVICE_INTERROGATE | SERVICE_ENUMERATE_DEPENDENTS,
       READ_CONTROL | SERVICE_CHANGE_CONFIG,
@@ -243,10 +243,10 @@ inline DWORD ReadCognitivaServiceSecurity(SC_HANDLE service,
       return ERROR_ACCESS_DENIED;
     }
     const auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
-    PSID trustee = const_cast<DWORD*>(&allowed->SidStart);
+    PSID trustee = &allowed->SidStart;
     if (!IsValidSid(trustee)) return ERROR_INVALID_DATA;
     DWORD mask = allowed->Mask;
-    MapGenericMask(&mask, const_cast<GENERIC_MAPPING*>(&service_rights));
+    MapGenericMask(&mask, &service_rights);
     if ((mask & dangerous) &&
         !IsWellKnownSid(trustee, WinLocalSystemSid) &&
         !IsWellKnownSid(trustee, WinBuiltinAdministratorsSid)) {
