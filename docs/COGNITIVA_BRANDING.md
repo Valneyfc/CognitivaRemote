@@ -423,3 +423,16 @@ Agora, no perfil `cognitiva-remote` com identidade `CognitivaRemote`, as chamada
 Limitações: ainda há possível interrupção caso o script elevado inicie e uma etapa de cópia falhe, sem rollback transacional; a existência do manifesto não autoriza exclusão e verificações prévias de caminhos não eliminam ataques de substituição concorrente (TOCTOU). Nenhum build, teste de execução, homologação ou publicação foi realizado nesta alteração.
 
 - 2026-12-01: atualização Cognitiva adia o encerramento dos processos da interface até o script elevado, protegendo contra falha prévia ou cancelamento do UAC.
+
+## Windows EXE: reinicialização controlada após atualização verificada
+
+A atualização Cognitiva já registrava `UpdatePending=1`, copiava o manifesto e verificava hashes antes de confirmar a versão. Entretanto, o serviço era reiniciado pelo primeiro script elevado, ainda antes da conferência do pacote instalado; além disso, a guarda de restauração das janelas podia executar mesmo em erro. A alteração atual separa a reinicialização da Cognitiva do caminho original RustDesk:
+
+- O primeiro handoff elevado encerra processos e substitui arquivos, mas **não reinicia o serviço Cognitiva**.
+- O código verifica o novo pacote instalado com `verify_installed_payload()`; uma falha mantém `UpdatePending=1` e retorna erro.
+- O segundo handoff elevado atualiza a versão com verificação de erros, reinicia o serviço **somente se ele estava ativo antes da atualização** e, se o reinício for bem-sucedido, remove `UpdatePending`. Falha no reinício mantém o marcador e interrompe a conclusão.
+- A guarda de restauração das janelas Cognitiva só permite relançá-las depois que o segundo handoff retorna com sucesso. Para RustDesk original, o fluxo de restauração permanece inalterado.
+
+O preflight estático passa a exigir essa sequência. Não há rollback transacional: arquivos já copiados podem permanecer parcialmente alterados e exigirão uma nova atualização verificada ou procedimento de recuperação manual. Além disso, continua pendente uma mitigação baseada em handles contra substituições concorrentes de diretórios e arquivos (TOCTOU). Não foram executados compilação, testes Windows nem homologação nesta etapa.
+
+- 2026-12-01: reinício do serviço e recuperação de sessões Cognitiva condicionados à conferência SHA-256, gravação de metadados e conclusão do marcador de atualização.
