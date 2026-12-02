@@ -167,6 +167,30 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva updater shuts down UI before staging and elevation")
 
+    # A Cognitiva partial update must not launch an unchecked payload.
+    # Restart of service / UI is only allowed after manifest verification,
+    # checked version writes, and the UpdatePending marker clear.
+    update_start = windows.find("pub fn update_me(debug: bool) -> ResultType<()> {")
+    update_end = windows.find("fn normalize_msi_product_code(", update_start)
+    update_body = windows[update_start:update_end] if update_end > update_start >= 0 else ""
+    if not (
+        'let (early_service_restart, deferred_service_restart)' in update_body
+        and '(String::new(), restore_service_cmd)' in update_body
+        and '{early_service_restart}' in update_body
+        and '{restore_service_cmd}' not in update_body
+        and 'let update_committed = Arc::new(std::sync::atomic::AtomicBool::new(false));' in update_body
+        and 'if cognitiva_update && !restore_when_committed.load(Ordering::SeqCst)' in update_body
+        and 'format!("{deferred_service_restart} || exit /b 28")' in update_body
+        and 'reg delete {subkey} /v UpdatePending /f || exit /b 27' in update_body
+        and update_body.find('format!("{deferred_service_restart} || exit /b 28")')
+            < update_body.find('reg delete {subkey} /v UpdatePending /f || exit /b 27')
+        and update_body.find('reg delete {subkey} /v UpdatePending /f || exit /b 27')
+            < update_body.find('update_committed.store(true, Ordering::SeqCst);')
+        and update_body.find('ownership_manifest::verify_installed_payload(')
+            < update_body.find('format!("{deferred_service_restart} || exit /b 28")')
+    ):
+        problems.append("Cognitiva EXE update restarts unverified files or loses pending-state recovery")
+
     # The EXE updater must stage a NEW manifest, copy it after payload files
     # and only then write version metadata. MSI upgrades remain a separate path.
     update_start = windows.find("pub fn update_me(debug: bool) -> ResultType<()> {")
