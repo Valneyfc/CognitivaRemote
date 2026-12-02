@@ -156,6 +156,41 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         )
         self.assertIn("if (verified_file != ERROR_SUCCESS)", inspect)
 
+    def test_msi_inspection_rejects_untrusted_authenticode_signature(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("inline DWORD VerifyCognitivaAuthenticode(")
+        end = header.index("inline DWORD InspectCognitivaService(", start)
+        signature = header[start:end]
+        for marker in (
+            "WINTRUST_ACTION_GENERIC_VERIFY_V2",
+            "WTD_UI_NONE",
+            "WTD_REVOKE_WHOLECHAIN",
+            "WTD_CHOICE_FILE",
+            "WTD_STATEACTION_VERIFY",
+            "WTD_STATEACTION_CLOSE",
+            "WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT",
+            "WTD_DISABLE_MD2_MD4",
+            "status != ERROR_SUCCESS || close_status != ERROR_SUCCESS",
+        ):
+            self.assertIn(marker, signature)
+        self.assertIn("WinVerifyTrust(", signature)
+        self.assertNotIn("SUCCEEDED(", signature)
+        self.assertNotIn("FAILED(", signature)
+        inspect = header[end:header.index("inline DWORD RemoveService(", end)]
+        self.assertLess(
+            inspect.index("VerifyCognitivaInspectionExecutable("),
+            inspect.index("VerifyCognitivaAuthenticode("),
+        )
+        self.assertLess(
+            inspect.index("VerifyCognitivaAuthenticode("),
+            inspect.index("OpenSCManagerW("),
+        )
+        self.assertIn("if (verified_signature != ERROR_SUCCESS)", inspect)
+        cmake = CMAKE.read_text(encoding="utf-8")
+        self.assertIn("target_link_libraries(${BINARY_NAME} PRIVATE wintrust)", cmake)
+
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
             branded_window_block('if (app_name == L"CognitivaRemote") {}')
