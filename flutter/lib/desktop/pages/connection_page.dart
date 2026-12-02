@@ -34,7 +34,8 @@ class OnlineStatusWidget extends StatefulWidget {
 /// State for the connection page.
 class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
   final _svcStopped = Get.find<RxBool>(tag: 'stop-service');
-  final _svcIsUsingPublicServer = true.obs;
+  // Do not advertise the public-server guide before the active server is known.
+  final _svcIsUsingPublicServer = false.obs;
   Timer? _updateTimer;
 
   double get em => 14.0;
@@ -85,9 +86,10 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
 
     setupServerWidget() => Flexible(
           child: Offstage(
-            offstage: !(!_svcStopped.value &&
-                stateGlobal.svcStatus.value == SvcStatus.ready &&
-                _svcIsUsingPublicServer.value),
+            offstage: bind.isCustomClient() ||
+                _svcStopped.value ||
+                stateGlobal.svcStatus.value != SvcStatus.ready ||
+                !_svcIsUsingPublicServer.value,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
