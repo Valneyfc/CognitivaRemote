@@ -4127,6 +4127,45 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
         None
     };
 
+    // Prepare bounded, individually hash-checked backup inputs in protected
+    // installer staging. They survive the UAC handoff only; this is NOT a
+    // durable recovery archive and they are never copied back automatically.
+    // An inaccessible running EXE must not turn an ordinary verified update
+    // into an irreversible failure: record the limitation and continue.
+    #[cfg(feature = "cognitiva-remote")]
+    let previous_staged_files = if app_name == "CognitivaRemote" {
+        if let Some(ref baseline_sha256) = previous_baseline_digest {
+            let root = std::path::Path::new(&path);
+            let backup = (|| -> ResultType<Vec<installer_files::ProtectedInstallFile>> {
+                let exe_hash = ownership_manifest::verified_original_exe_sha256(root)?;
+                let original_exe = root.join("CognitivaRemote.exe");
+                let exe_copy = installer_files::ProtectedInstallFile::copy_verified(
+                    &original_exe,
+                    &exe_hash,
+                )?;
+                let manifest_copy = installer_files::ProtectedInstallFile::copy_verified(
+                    &root.join(ownership_manifest::MANIFEST_FILE),
+                    baseline_sha256,
+                )?;
+                Ok(vec![exe_copy, manifest_copy])
+            })();
+            match backup {
+                Ok(files) => {
+                    log::info!("Cognitiva Remote staged two hash-verified temporary recovery inputs; no automatic rollback is enabled");
+                    files
+                }
+                Err(error) => {
+                    log::warn!("Cognitiva Remote temporary protected backup unavailable: {error}");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+
     // Persist the last fully checked baseline ONLY for a fresh update.
     // Retrying UpdatePending=1 must never overwrite the earlier recovery
     // reference with an already partially copied package.
@@ -4341,7 +4380,13 @@ taskkill /F /IM {app_name}.exe{filter}
     };
 
     #[cfg(feature = "cognitiva-remote")]
-    let update_files = update_manifest_file.into_iter().collect::<Vec<_>>();
+    let update_files = {
+        let mut files = update_manifest_file.into_iter().collect::<Vec<_>>();
+        // Retain protected backup objects until the elevated script finishes.
+        // The temporary files are cleaned as part of the normal handoff.
+        files.extend(previous_staged_files);
+        files
+    };
     #[cfg(not(feature = "cognitiva-remote"))]
     let update_files = Vec::new();
     // If the elevated copy fails, only consider a limited recovery after
