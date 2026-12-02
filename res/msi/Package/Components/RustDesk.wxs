@@ -18,6 +18,16 @@
 		<CustomAction Id="CreateStartService.SetParam" Return="check" Property="CreateStartService" Value="$(var.COGNITIVA_SERVICE_NAME);&quot;[INSTALLFOLDER_INNER]$(var.Product).exe&quot; --service" />
 		<CustomAction Id="TryStopDeleteService.SetParam" Return="check" Property="TryStopDeleteService" Value="$(var.COGNITIVA_SERVICE_NAME)" />
 
+		<!-- Staged Cognitiva-only read-only SCM probes. Deliberately unscheduled
+		     until Windows MSI sequencing, rollback and ownership are homologated.
+		     No legacy RustDesk service action is enabled by these definitions. -->
+		<CustomAction Id="CognitivaInspectServiceForInstall" FileRef="App.exe"
+			ExeCommand='--service-control inspect-for-install &quot;CognitivaRemote&quot; &quot;[INSTALLFOLDER_INNER]CognitivaRemote.exe&quot;'
+			Return="check" Execute="immediate" />
+		<CustomAction Id="CognitivaInspectServiceForRemoval" FileRef="App.exe"
+			ExeCommand='--service-control inspect-for-removal &quot;CognitivaRemote&quot; &quot;[INSTALLFOLDER_INNER]CognitivaRemote.exe&quot;'
+			Return="check" Execute="immediate" />
+
 		<CustomAction Id="LaunchApp" ExeCommand="" Return="asyncNoWait" FileRef="App.exe" />
 		<CustomAction Id="LaunchAppTray" ExeCommand=" --tray" Return="asyncNoWait" FileRef="App.exe" />
 		<Property Id="TerminateProcesses" Value="AppTest.exe" />
@@ -39,6 +49,10 @@
 		<CustomAction Id="InstallPrinter.SetParam" Return="check" Property="InstallPrinter" Value="[ProductName]|[INSTALLFOLDER_INNER]" />
 		<CustomAction Id="UninstallPrinter.SetParam" Return="check" Property="UninstallPrinter" Value="[ProductName]" />
 		<InstallExecuteSequence>
+			<!-- Disabled intentionally: these read-only probes are defined for the
+			     future Cognitiva MSI workflow, not yet safe for live sequencing. -->
+			<Custom Action="CognitivaInspectServiceForInstall" After="InstallFiles" Condition="0" />
+			<Custom Action="CognitivaInspectServiceForRemoval" Before="RemoveFiles" Condition="0" />
 
 			<Custom Action="SetPropertyIsServiceRunning" After="InstallInitialize" Condition="Installed" />
 			<Custom Action="SetPropertyIsServiceRunning.SetParam.AppName" Before="SetPropertyIsServiceRunning" Condition="Installed" />
