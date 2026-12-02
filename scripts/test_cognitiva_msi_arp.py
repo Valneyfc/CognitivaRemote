@@ -62,6 +62,32 @@ class CognitivaMsiArpTest(unittest.TestCase):
             upstream["HelpLink"]["v"], "https://github.com/rustdesk/rustdesk/issues/"
         )
 
+    def test_branded_msi_rejects_hidden_or_nonremovable_arp_properties(self):
+        forbidden = (
+            {"Hide": {"msi": "ARPSYSTEMCOMPONENT", "v": "1"}},
+            {"NoRemove": {"msi": "ARPNOREMOVE", "v": "1"}},
+            {"NoModify": {"msi": "ARPNOMODIFY", "v": "1"}},
+            {"Other": {"msi": "ANY_MSI_PROPERTY", "v": "1"}},
+            {"Contact": {"msi": "ARPCONTACT", "v": "https://github.com/rustdesk/rustdesk"}},
+            {"Contact": {"msi": "ARPHELPLINK", "v": "https://suporte.cognitivasoftware.com.br"}},
+            {"Comment": {"v": "Missing property name"}},
+            {"Comments": {"msi": "ARPCOMMENTS", "v": "Line 1\\nLine 2"}},
+            {"Comments": {"msi": "ARPCOMMENTS", "v": "[ProductCode]"}},
+        )
+        for entry in forbidden:
+            with self.subTest(entry=entry):
+                self.assertFalse(preprocess.validate_cognitiva_custom_arp(entry))
+
+    def test_branded_msi_accepts_only_approved_metadata(self):
+        self.assertTrue(preprocess.validate_cognitiva_custom_arp({}))
+        self.assertTrue(preprocess.validate_cognitiva_custom_arp({
+            "Comments": {"msi": "ARPCOMMENTS", "v": "Cognitiva Remote"},
+            "HelpLink": {
+                "msi": "ARPHELPLINK",
+                "v": "https://suporte.cognitivasoftware.com.br",
+            },
+        }))
+
     def test_unrelated_custom_clients_keep_upstream_defaults(self):
         custom = preprocess.default_arp_properties("OtherCustomClient")
         self.assertEqual(
