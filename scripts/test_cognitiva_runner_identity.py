@@ -370,7 +370,33 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
             installation.index("StartServiceW("),
         )
         self.assertIn("if (verify_existing && created)", installation)
-        self.assertIn("if (!DeleteService(service.get()))", installation)
+        self.assertIn("RollbackCreatedCognitivaService(", installation)
+        self.assertIn("if (rollback_on_failure && created", installation)
+
+    def test_cognitiva_rollback_does_not_delete_unverified_service(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        helper = header[header.index("inline DWORD RollbackCreatedCognitivaService("):
+                        header.index("inline DWORD InstallService(")]
+        self.assertIn("VerifyCognitivaMutableService(service, expected)", helper)
+        self.assertLess(
+            helper.index("VerifyCognitivaMutableService(service, expected)"),
+            helper.index("DeleteService(service)"),
+        )
+        self.assertIn("if (verified != ERROR_SUCCESS) return verified;", helper)
+        installation = header[header.index("inline DWORD InstallService("):
+                              header.index("// This guard runs before")]
+        self.assertIn("const bool created = service != nullptr;", installation)
+        pre_start = installation[installation.index("if (verify_existing && created)"):
+                                 installation.index("if (StartServiceW(")]
+        self.assertNotIn("DeleteService(", pre_start)
+        self.assertIn("left intact", pre_start)
+        rollback = installation[installation.index("if (rollback_on_failure && created"):]
+        self.assertIn("if (verify_existing)", rollback)
+        self.assertIn("RollbackCreatedCognitivaService(", rollback)
+        self.assertIn("else if (!DeleteService(service.get()))", rollback)
+        self.assertNotIn("if (!DeleteService(service.get())) {", pre_start)
 
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
