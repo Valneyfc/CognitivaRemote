@@ -4081,6 +4081,27 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
             }
         }
     }
+    // Preserve the digest of an already verified installation for limited
+    // failure recovery. Old installations without a valid manifest remain
+    // eligible for explicit updates, but cannot be restarted automatically
+    // after a failed copy. Never treat this snapshot as a rollback image.
+    #[cfg(feature = "cognitiva-remote")]
+    let previous_baseline_digest = if app_name == "CognitivaRemote"
+        && get_reg_of(&subkey, "UpdatePending").is_empty()
+    {
+        match ownership_manifest::verified_installed_baseline_digest(
+            std::path::Path::new(&path),
+        ) {
+            Ok(digest) => Some(digest),
+            Err(error) => {
+                log::warn!("Cognitiva Remote previous baseline is not verified; automatic recovery disabled: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let begin_update_marker =
         if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
             format!(
@@ -4213,8 +4234,8 @@ taskkill /F /IM {app_name}.exe{filter}
     // For Cognitiva, do not relaunch windows on failure or an interrupted
     // registry handoff. Upstream restores sessions as before.
     let cognitiva_update = cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote";
-    let update_committed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let restore_when_committed = Arc::clone(&update_committed);
+    let allow_ui_restore = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let restore_when_committed = Arc::clone(&allow_ui_restore);
     let _restore_session_guard = crate::common::SimpleCallOnReturn {
         b: true,
         f: Box::new(move || {
@@ -4280,25 +4301,65 @@ taskkill /F /IM {app_name}.exe{filter}
     let update_files = update_manifest_file.into_iter().collect::<Vec<_>>();
     #[cfg(not(feature = "cognitiva-remote"))]
     let update_files = Vec::new();
-    run_cmds(
-        InstallCommands {
-            script: cmds,
-            files: update_files,
-        },
-        debug,
-        "update",
-    )?;
-
-    #[cfg(feature = "cognitiva-remote")]
-    if app_name == "CognitivaRemote" {
-        let verified = ownership_manifest::verify_installed_payload(
-            std::path::Path::new(&path),
+    // If the elevated copy fails, only consider a limited recovery after
+    // verifying that both the original manifest digest and every originally
+    // listed file still match the pre-update baseline. No files are restored
+    // or deleted; partial updates remain pending for manual/verified repair.
+    let first_stage = (|| -> ResultType<()> {
+        run_cmds(
+            InstallCommands {
+                script: cmds,
+                files: update_files,
+            },
+            debug,
+            "update",
         )?;
-        log::info!(
-            "Cognitiva Remote updated payload matched manifest: {} files, {} bytes",
-            verified.files_verified,
-            verified.bytes_verified
-        );
+        #[cfg(feature = "cognitiva-remote")]
+        if app_name == "CognitivaRemote" {
+            let verified = ownership_manifest::verify_installed_payload(
+                std::path::Path::new(&path),
+            )?;
+            log::info!(
+                "Cognitiva Remote updated payload matched manifest: {} files, {} bytes",
+                verified.files_verified,
+                verified.bytes_verified
+            );
+        }
+        Ok(())
+    })();
+    if let Err(error) = first_stage {
+        #[cfg(feature = "cognitiva-remote")]
+        if app_name == "CognitivaRemote" {
+            if let Some(ref previous_digest) = previous_baseline_digest {
+                match ownership_manifest::verified_installed_baseline_digest(
+                    std::path::Path::new(&path),
+                ) {
+                    Ok(ref digest) if digest == previous_digest => {
+                        // This does not clear UpdatePending or mark the update
+                        // successful. Reactivate only the previously running
+                        // service and UI of the still-intact old installation.
+                        let recovered = if !is_service_running || is_self_service_running() {
+                            true
+                        } else {
+                            run_cmds(
+                                "sc start CognitivaRemote || exit /b 29",
+                                debug,
+                                "restore_original_service",
+                            ).is_ok()
+                        };
+                        if recovered {
+                            log::warn!("Cognitiva update failed but the previous verified installation remains intact; original sessions may resume");
+                            allow_ui_restore.store(true, Ordering::SeqCst);
+                        } else {
+                            log::error!("Cognitiva previous files are intact, but the service could not be restarted");
+                        }
+                    }
+                    Ok(_) => log::error!("Cognitiva update failed; installed manifest changed, previous version cannot be safely resumed"),
+                    Err(verify_error) => log::error!("Cognitiva update failed and original baseline is no longer verified: {verify_error}"),
+                }
+            }
+        }
+        return Err(error);
     }
 
     // This second elevated handoff updates registry version metadata only
@@ -4330,7 +4391,7 @@ taskkill /F /IM {app_name}.exe{filter}
         run_cmds(checked_registry_commands, debug, "update_registry")?;
     }
 
-    update_committed.store(true, Ordering::SeqCst);
+    allow_ui_restore.store(true, Ordering::SeqCst);
     std::thread::sleep(std::time::Duration::from_millis(2000));
     log::info!("Update completed.");
 
