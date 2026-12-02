@@ -531,6 +531,29 @@ def blockers(root: Path) -> list[str]:
         ):
             problems.append(f"Unscoped MSI generated-file cleanup: {action}")
 
+    # Existing MSI custom actions use unverified service names and process
+    # filenames. Keep them disabled for Cognitiva until per-installation
+    # ownership checks are implemented in the MSI custom action itself.
+    for action in (
+        "CreateStartService",
+        "CreateStartService.SetParam",
+        "TryStopDeleteService",
+        "TryStopDeleteService.SetParam",
+        "TerminateProcesses",
+        "TerminateProcesses.SetParam",
+        "TerminateBrokers",
+        "TerminateBrokers.SetParam",
+    ):
+        match = re.search(
+            rf'<Custom Action="{re.escape(action)}"[^>]*Condition="([^"]+)"',
+            msi,
+        )
+        if not match or not all(
+            marker in match.group(1)
+            for marker in ('$(var.Product)', '&lt;&gt;', 'CognitivaRemote')
+        ):
+            problems.append(f"Unverified Cognitiva MSI service/process action: {action}")
+
     # Re-running the WiX preprocessor must not produce different component
     # GUIDs for the same product and component Id.
     if not (
