@@ -172,7 +172,7 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
             "WTD_STATEACTION_CLOSE",
             "WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT",
             "WTD_DISABLE_MD2_MD4",
-            "status != ERROR_SUCCESS || close_status != ERROR_SUCCESS",
+            "status != ERROR_SUCCESS || !approved_signer ||",
         ):
             self.assertIn(marker, signature)
         self.assertIn("WinVerifyTrust(", signature)
@@ -189,7 +189,39 @@ class CognitivaRunnerIdentityTest(unittest.TestCase):
         )
         self.assertIn("if (verified_signature != ERROR_SUCCESS)", inspect)
         cmake = CMAKE.read_text(encoding="utf-8")
-        self.assertIn("target_link_libraries(${BINARY_NAME} PRIVATE wintrust)", cmake)
+        self.assertIn("target_link_libraries(${BINARY_NAME} PRIVATE wintrust crypt32)", cmake)
+
+    def test_signer_pin_policy_is_explicit_and_fail_closed(self):
+        header = (ROOT / "flutter/windows/runner/service_control.h").read_text(
+            encoding="utf-8"
+        )
+        start = header.index("inline bool MatchesCognitivaSignerPin(")
+        end = header.index("inline DWORD VerifyCognitivaAuthenticode(", start)
+        policy = header[start:end]
+        for required in (
+            "CERT_SHA256_HASH_PROP_ID",
+            "WTHelperProvDataFromStateData",
+            "WTHelperGetProvSignerFromChain",
+            "WTHelperGetProvCertFromChain",
+            "GetProcAddress(library,",
+            "COGNITIVA_SIGNER_SHA256_PRIMARY",
+            "COGNITIVA_SIGNER_SHA256_NEXT",
+            "std::strlen(expected) != 64",
+            "return false;",
+        ):
+            self.assertIn(required, policy)
+        signature = header[end:header.index("inline DWORD InspectCognitivaService(", end)]
+        self.assertLess(
+            signature.index("IsApprovedCognitivaTrustSigner("),
+            signature.index("WTD_STATEACTION_CLOSE"),
+        )
+        self.assertIn("!approved_signer", signature)
+        cmake = CMAKE.read_text(encoding="utf-8")
+        self.assertIn("COGNITIVA_SIGNER_SHA256_PRIMARY", cmake)
+        self.assertIn("COGNITIVA_SIGNER_SHA256_NEXT", cmake)
+        self.assertIn("NOT PIN_LENGTH EQUAL 64", cmake)
+        self.assertIn('MATCHES "^[0-9A-Fa-f]+$"', cmake)
+        self.assertIn("rotation requires an approved primary pin", cmake)
 
     def test_missing_guard_is_rejected(self):
         with self.assertRaises(ValueError):
