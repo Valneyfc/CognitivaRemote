@@ -588,6 +588,17 @@ inline DWORD RemoveService(const wchar_t* name, const wchar_t* expected_executab
   return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS : error;
 }
 
+// Never roll back a service that merely had the same name. Even for a new
+// registration, re-check its identity and ACL before requesting deletion.
+inline DWORD RollbackCreatedCognitivaService(SC_HANDLE service,
+                                            const std::wstring& expected) {
+  const DWORD verified = VerifyCognitivaMutableService(service, expected);
+  if (verified != ERROR_SUCCESS) return verified;
+  if (DeleteService(service)) return ERROR_SUCCESS;
+  const DWORD error = GetLastError();
+  return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS : error;
+}
+
 inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
                             bool rollback_on_failure, bool verify_existing) {
   if (!*executable || wcschr(executable, L'"')) {
@@ -639,12 +650,11 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   if (verify_existing && created) {
     const DWORD verified = VerifyCognitivaMutableService(service.get(), binary_path);
     if (verified != ERROR_SUCCESS) {
-      // This handle belongs to a service created by this call. Best-effort
-      // rollback; do not touch any service that merely reused the name.
-      if (!DeleteService(service.get())) {
-        std::fwprintf(stderr, L"Failed to roll back Cognitiva service: %lu\n",
-                      GetLastError());
-      }
+      // Failed verification is not evidence of safe ownership for removal.
+      // Keep the newly created record for explicit administrative recovery.
+      std::fwprintf(stderr,
+                    L"Cognitiva service verification failed (%lu); left intact\\n",
+                    verified);
       return verified;
     }
   }
@@ -654,12 +664,22 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   const DWORD error = GetLastError();
   // Only manual Start Service restores stop-service=Y on failure. Other
   // installation paths retain the registration for a later startup attempt.
-  if (rollback_on_failure && created && error != ERROR_SERVICE_ALREADY_RUNNING &&
-      !DeleteService(service.get())) {
-    const DWORD rollback_error = GetLastError();
-    std::fwprintf(stderr,
-                  L"Failed to roll back newly created service: Windows error %lu\n",
-                  rollback_error);
+  if (rollback_on_failure && created && error != ERROR_SERVICE_ALREADY_RUNNING) {
+    if (verify_existing) {
+      const DWORD rollback_error = RollbackCreatedCognitivaService(
+          service.get(), binary_path);
+      if (rollback_error != ERROR_SUCCESS) {
+        std::fwprintf(stderr,
+                      L"Cognitiva service rollback refused or failed: %lu\\n",
+                      rollback_error);
+      }
+    } else if (!DeleteService(service.get())) {
+      // Keep the original RustDesk rollback behavior unchanged.
+      const DWORD rollback_error = GetLastError();
+      std::fwprintf(stderr,
+                    L"Failed to roll back newly created service: Windows error %lu\\n",
+                    rollback_error);
+    }
   }
   return error == ERROR_SERVICE_ALREADY_RUNNING ? ERROR_SUCCESS : error;
 }
