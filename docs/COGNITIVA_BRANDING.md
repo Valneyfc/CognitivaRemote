@@ -456,3 +456,13 @@ Se a primeira execução elevada falhar, inclusive por divergência na conferên
 Esta implementação **não restaura arquivos alterados** e **não é rollback transacional**. Também não resolve a interrupção durante a segunda etapa de gravação de metadados nem substituições concorrentes de caminhos (TOCTOU). A possibilidade de recuperação só existe se o pacote antigo estiver completamente íntegro; para uma instalação parcialmente substituída, é necessária uma atualização de reparação verificada. A auditoria estática foi atualizada; compilação, testes no Windows e homologação permanecem pendentes.
 
 - 2026-12-01: introduzida a verificação da linha de base anterior e a retomada restrita do serviço após falha, sem autorizar exclusões nem limpar o marcador de atualização.
+
+## Windows EXE: referência persistente da instalação anterior após interrupção
+
+Na atualização EXE da identidade `CognitivaRemote`, quando a instalação existente está íntegra e não há transação anterior marcada como pendente, `update_me()` agora registra o SHA-256 de seu manifesto previamente verificado no valor `UpdatePreviousManifestSha256` da chave administrativa **própria** antes de gravar `UpdatePending=1` e antes da substituição dos arquivos. Uma nova tentativa com `UpdatePending=1` **não sobrescreve** essa referência: a versão anterior não pode ser confundida com um diretório parcialmente atualizado. Caso não exista linha de base válida no começo de uma nova transação, não é registrada uma referência fictícia.
+
+Na inicialização, `inspect_cognitiva_pending_update()` consulta a referência persistida, valida seu formato e compara o identificador ao manifesto e a **todos os arquivos ainda instalados**, usando `verified_installed_baseline_digest()`. O resultado é apenas diagnóstico em log: distingue um conteúdo que ainda corresponde exatamente à linha de base anterior de uma instalação alterada, inconsistente ou não verificável. O fluxo não exclui arquivos, não altera o registro, não reinicia serviços e não considera a atualização concluída. Após sucesso na atualização e confirmação de `UpdatePending`, a referência anterior é descartada como metadado obsoleto.
+
+A funcionalidade não constitui rollback: se a cópia tiver sobrescrito arquivos, o SHA-256 antigo não recupera seu conteúdo. Uma recuperação transacional completa exigirá cópias verificadas e protegidas dos arquivos, política de posse e substituição segura no Windows, com prevenção de corridas de caminhos (TOCTOU). Não houve compilação, execução de verificações estáticas, testes Windows ou homologação nesta etapa.
+
+- 2026-12-01: adicionada referência persistente do manifesto original e diagnóstico somente de leitura após atualização EXE interrompida.
