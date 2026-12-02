@@ -71,6 +71,24 @@ class CognitivaWindowsIdentityAuditTest(unittest.TestCase):
         self.assertIn("NÃO instalar, distribuir a clientes", preview)
         self.assertNotIn('REQUIRED = ("rustdesk.exe"', preview)
 
+    def test_branded_windows_build_checks_bundle_before_staging(self):
+        source = (AUDIT_PATH.parents[1] / "build.py").read_text(encoding="utf-8")
+        begin = source.index("def build_flutter_windows(")
+        end = source.index("\n\ndef main():", begin)
+        body = source[begin:end]
+        self.assertIn("if windows and os.environ.get('COGNITIVA_REMOTE_BUILD') == '1':", body)
+        self.assertIn("(bundle / 'CognitivaRemote.exe').is_file()", body)
+        self.assertIn("(bundle / 'librustdesk.dll').is_file()", body)
+        self.assertIn("(bundle / 'rustdesk.exe').exists()", body)
+        self.assertLess(
+            body.index("(bundle / 'CognitivaRemote.exe').is_file()"),
+            body.index("shutil.copy2('target/release/deps/dylib_virtual_display.dll'"),
+        )
+        self.assertLess(
+            body.index("(bundle / 'rustdesk.exe').exists()"),
+            body.index("if skip_portable_pack:"),
+        )
+
     def test_branded_windows_build_requires_fresh_rust_core(self):
         source = (AUDIT_PATH.parents[1] / "build.py").read_text(encoding="utf-8")
         begin = source.index("    if windows and os.environ.get('COGNITIVA_REMOTE_BUILD') == '1':", source.index("def main():"))
