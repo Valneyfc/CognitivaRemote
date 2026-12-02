@@ -52,7 +52,11 @@ END
 
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
+#if defined(COGNITIVA_REMOTE_DISTRIBUTION) && COGNITIVA_REMOTE_DISTRIBUTION
 IDI_APP_ICON            ICON                    "resources\\cognitiva_remote.ico"
+#else
+IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
+#endif
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -89,13 +93,23 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
+#if defined(COGNITIVA_REMOTE_DISTRIBUTION) && COGNITIVA_REMOTE_DISTRIBUTION
             VALUE "CompanyName", "Cognitiva Software" "\0"
             VALUE "FileDescription", "Cognitiva Remote Desktop" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "rustdesk" "\0"
+            VALUE "InternalName", "CognitivaRemote" "\0"
             VALUE "LegalCopyright", "Copyright (C) RustDesk contributors; Cognitiva Software modifications." "\0"
-            VALUE "OriginalFilename", "rustdesk.exe" "\0"
+            VALUE "OriginalFilename", "CognitivaRemote.exe" "\0"
             VALUE "ProductName", "Cognitiva Remote" "\0"
+#else
+            VALUE "CompanyName", "Purslane Tech Pte. Ltd." "\0"
+            VALUE "FileDescription", "RustDesk Remote Desktop" "\0"
+            VALUE "FileVersion", VERSION_AS_STRING "\0"
+            VALUE "InternalName", "rustdesk" "\0"
+            VALUE "LegalCopyright", "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved." "\0"
+            VALUE "OriginalFilename", "rustdesk.exe" "\0"
+            VALUE "ProductName", "RustDesk" "\0"
+#endif
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
