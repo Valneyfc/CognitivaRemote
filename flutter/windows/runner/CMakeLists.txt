@@ -40,6 +40,8 @@ apply_standard_settings(${BINARY_NAME})
 # restricting privileged Windows service management commands.
 if(DEFINED ENV{COGNITIVA_REMOTE_BUILD} AND "$ENV{COGNITIVA_REMOTE_BUILD}" STREQUAL "1")
   target_compile_definitions(${BINARY_NAME} PRIVATE COGNITIVA_REMOTE_DISTRIBUTION=1)
+  # Authenticode policy validation is only linked for the Cognitiva profile.
+  target_link_libraries(${BINARY_NAME} PRIVATE wintrust)
 endif()
 
 # Add preprocessor definitions for the build version.
