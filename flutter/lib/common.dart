@@ -29,6 +29,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 
 import '../consts.dart';
+import 'common/cognitiva_uri_guard.dart';
 import 'common/widgets/overlay.dart';
 import 'mobile/pages/file_manager_page.dart';
 import 'mobile/pages/remote_page.dart';
@@ -2402,6 +2403,17 @@ bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
 }
 
 List<String>? urlLinkToCmdArgs(Uri uri) {
+  // Branded Windows links are an explicit, user-initiated handoff from
+  // RemoteSuporte. Reject foreign schemes, password/configuration links and
+  // noncanonical commands before any URI-specific side effects run.
+  // Original RustDesk and other custom clients keep their existing handling.
+  if (isWindows &&
+      bind.mainGetAppNameSync() == 'CognitivaRemote' &&
+      !isAllowedCognitivaConnectionUri(uri)) {
+    debugPrint('Cognitiva Remote declined an unsupported external link.');
+    return null;
+  }
+
   String? command;
   String? id;
   final options = [
