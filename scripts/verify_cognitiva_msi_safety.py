@@ -891,6 +891,31 @@ def blockers(root: Path) -> list[str]:
     ):
         problems.append("Cognitiva versioned service outcome contract missing or unsafe")
 
+    # A partial failure must not be flattened into the command's primary
+    # result, nor described as a completed service removal. DeleteService
+    # accepts a request; it does not wait for the SCM to remove the service.
+    partial_start = service_control.find("inline void CognitivaServicePartial(")
+    partial_end = service_control.find("inline DWORD InstallService(", partial_start)
+    partial_source = service_control[partial_start:partial_end] if partial_start >= 0 and partial_end > partial_start else ""
+    partial_install = installation
+    if not (
+        "COGNITIVA_PARTIAL version=1 state=%ls windows_error=%lu" in partial_source
+        and "bool* delete_attempted = nullptr" in partial_source
+        and "if (delete_attempted) *delete_attempted = false;" in partial_source
+        and "VerifyCognitivaMutableService(service, expected)" in partial_source
+        and "if (delete_attempted) *delete_attempted = true;" in partial_source
+        and all(f'L"{state}"' in partial_install for state in (
+            "created_unverified", "rollback_delete_failed", "rollback_refused",
+            "rollback_requested", "created_start_failed", "reused_start_failed",
+        ))
+        and "&delete_attempted" in partial_install
+        and "if (rollback_error != ERROR_SUCCESS)" in partial_install
+        and "CognitivaServiceFailure(L\"install.rollback\", rollback_error)" in partial_install
+        and "return error == ERROR_SERVICE_ALREADY_RUNNING ? ERROR_SUCCESS :" in partial_install
+        and "rollback_completed" not in partial_install
+    ):
+        problems.append("Cognitiva partial service result or rollback status safety is missing")
+
     # The MSI probe must inspect the running EXE, not an arbitrary filename
     # supplied by a package action or a redirected filesystem ancestor.
     if not all(marker in service_control for marker in (
