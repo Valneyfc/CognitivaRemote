@@ -102,6 +102,31 @@ class CognitivaUriContractTests(unittest.TestCase):
         )
         self.assertNotIn("mainSetOption(", guide)
 
+    def test_imported_api_server_requires_url_validation_before_options_write(self):
+        source = (ROOT / "flutter/lib/common.dart").read_text(encoding="utf-8")
+        start = source.index("Future<bool> setServerConfig(")
+        end = source.index("ColorFilter? svgColor(", start)
+        setter = source[start:end]
+        for required in (
+            "if (config.apiServer.isNotEmpty) {",
+            "final apiUri = Uri.tryParse(config.apiServer);",
+            "apiUri.scheme != 'http' && apiUri.scheme != 'https'",
+            "!apiUri.hasAuthority",
+            "apiUri.host.isEmpty",
+            "apiUri.userInfo.isNotEmpty",
+            "apiUri.hasFragment",
+            "if (errMsgs != null && errMsgs.length > 2)",
+        ):
+            self.assertIn(required, setter)
+        self.assertLess(
+            setter.index("final apiUri = Uri.tryParse(config.apiServer);"),
+            setter.index("final oldApiServer = await bind.mainGetApiServer();"),
+        )
+        self.assertLess(
+            setter.index("apiUri.hasFragment"),
+            setter.index("key: 'api-server', value: config.apiServer"),
+        )
+
     def test_missing_source_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             result = contract.inspect(Path(directory))
