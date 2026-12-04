@@ -93,6 +93,23 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     }
   }
 
+  // Only a build compiled for the Cognitiva distribution may use its
+  // commercial window title. Unbranded RustDesk and separately branded custom
+  // clients must retain the name supplied by their own runtime.
+  // The same resolved title is used for existing-window URI dispatch and
+  // initial window creation; never redirect a RustDesk window by mistake.
+#if defined(COGNITIVA_REMOTE_DISTRIBUTION) && COGNITIVA_REMOTE_DISTRIBUTION
+  if (app_name == L"RustDesk") {
+    // The Cognitiva runner must be paired with its Cognitiva Rust core.
+    // A stale upstream DLL is not a legitimate branded distribution.
+    std::cerr << "Cognitiva Remote: incompatible RustDesk core identity." << std::endl;
+    return EXIT_FAILURE;
+  }
+  if (app_name == L"CognitivaRemote") {
+    app_name = L"Cognitiva Remote";
+  }
+#endif
+
   // Uri links dispatch
   HWND hwnd = ::FindWindowW(getWindowClassName(), app_name.c_str());
   if (hwnd != NULL) {

@@ -34,14 +34,20 @@ class OnlineStatusWidget extends StatefulWidget {
 /// State for the connection page.
 class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
   final _svcStopped = Get.find<RxBool>(tag: 'stop-service');
-  final _svcIsUsingPublicServer = true.obs;
+  // Do not advertise the public-server guide before the active server is known.
+  final _svcIsUsingPublicServer = false.obs;
   Timer? _updateTimer;
 
   double get em => 14.0;
   double? get height => bind.isIncomingOnly() ? null : em * 3;
 
   void onUsePublicServerGuide() {
-    const url = "https://rustdesk.com/pricing";
+    // Commercial guidance belongs to the current distribution. Keep the
+    // original RustDesk guide for upstream/custom clients, and never imply
+    // that the Cognitiva portal configures HBBS/HBBR automatically.
+    final url = bind.mainGetAppNameSync() == 'CognitivaRemote'
+        ? 'https://suporte.cognitivasoftware.com.br'
+        : 'https://rustdesk.com/pricing';
     canLaunchUrlString(url).then((can) {
       if (can) {
         launchUrlString(url);
@@ -80,9 +86,10 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
 
     setupServerWidget() => Flexible(
           child: Offstage(
-            offstage: !(!_svcStopped.value &&
-                stateGlobal.svcStatus.value == SvcStatus.ready &&
-                _svcIsUsingPublicServer.value),
+            offstage: bind.isCustomClient() ||
+                _svcStopped.value ||
+                stateGlobal.svcStatus.value != SvcStatus.ready ||
+                !_svcIsUsingPublicServer.value,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [

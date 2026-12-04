@@ -104,6 +104,12 @@ pub fn start_auto_update() {
 
 #[allow(dead_code)]
 pub fn manually_check_update() -> ResultType<()> {
+    // No trusted signed Cognitiva release feed exists yet. Do not queue a
+    // request which would silently report success without checking updates.
+    #[cfg(all(windows, feature = "cognitiva-remote"))]
+    if crate::get_app_name() == "CognitivaRemote" {
+        bail!("Cognitiva Remote update channel is not configured");
+    }
     let sender = TX_MSG.lock().unwrap();
     sender.send(UpdateMsg::CheckUpdate)?;
     Ok(())
@@ -187,6 +193,13 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
 }
 
 fn check_update(manually: bool) -> ResultType<()> {
+    // Do not download or execute upstream RustDesk installers from the branded
+    // distribution. An independent signed Cognitiva channel is not configured.
+    #[cfg(all(windows, feature = "cognitiva-remote"))]
+    if crate::get_app_name() == "CognitivaRemote" {
+        log::info!("Cognitiva Remote updates are disabled until a trusted release channel is configured");
+        return Ok(());
+    }
     // On macOS, auto-update is handled by check_update_as_root() in the service process.
     // The shared check_update() path is only used for manual update checks from the GUI.
     #[cfg(target_os = "macos")]
@@ -278,6 +291,14 @@ fn verified_update_path(
 
 #[cfg(target_os = "windows")]
 fn update_new_version(update_msi: bool, version: &str, file_path: &PathBuf, expected_sha256: &str) {
+    // Final launch guard: prevent invoking either an upstream EXE or MSI even
+    // if a future caller bypasses the usual update metadata check.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        log::warn!("Cognitiva Remote update installation refused: trusted release channel not configured");
+        remove_update_file(file_path);
+        return;
+    }
     log::debug!(
         "New version is downloaded, update begin, update msi: {update_msi}, version: {version}, file: {:?}",
         file_path.to_str()

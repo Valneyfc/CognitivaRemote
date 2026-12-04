@@ -5,6 +5,7 @@ use hbb_common::{anyhow::anyhow, log, ResultType};
 use std::{
     fs::{self, File},
     io::{self, Read},
+    os::windows::fs::MetadataExt,
     os::windows::io::{AsRawHandle, FromRawHandle},
     path::{Path, PathBuf},
 };
@@ -118,6 +119,60 @@ impl Drop for ProtectedInstallFile {
             );
         }
     }
+}
+
+// Retain only the original branded EXE and its manifest in an ACL-protected,
+// durable recovery directory. The resulting path is diagnostic only: no
+// automatic rollback or file deletion is authorized by its existence.
+pub(super) fn preserve_verified_recovery_pair(
+    original_root: &Path,
+    exe_sha256: &str,
+    manifest_sha256: &str,
+) -> ResultType<PathBuf> {
+    const MAX_EXE_SIZE: u64 = 1024 * 1024 * 1024;
+    const MAX_MANIFEST_SIZE: u64 = 32 * 1024 * 1024;
+    const REPARSE_POINT: u32 = 0x0400;
+    for expected in [exe_sha256, manifest_sha256] {
+        if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(anyhow!("Recovery input digest is invalid"));
+        }
+    }
+    let backup_path = directory::path()?.with_extension("recovery");
+    let mut backup = staging::StagingDirectory::new(&backup_path)?;
+    for (filename, expected, max_len) in [
+        ("CognitivaRemote.exe", exe_sha256, MAX_EXE_SIZE),
+        (".cognitivaremote-install-manifest.json", manifest_sha256, MAX_MANIFEST_SIZE),
+    ] {
+        let source_path = original_root.join(filename);
+        let metadata = fs::symlink_metadata(&source_path)?;
+        if !metadata.is_file()
+            || metadata.file_attributes() & REPARSE_POINT != 0
+            || metadata.len() > max_len
+        {
+            return Err(anyhow!("Recovery source is redirected, invalid or too large"));
+        }
+        let mut source = File::open(&source_path)?;
+        let dest_path = backup.path().join(filename);
+        let mut target = create_protected_file(&dest_path)?;
+        let result = (|| -> ResultType<()> {
+            let copied = io::copy(&mut source, &mut target)?;
+            if copied != metadata.len() || copied > max_len {
+                return Err(anyhow!("Recovery source changed while copying"));
+            }
+            target.sync_all()?;
+            crate::update_hash::verify_sha256_reader(&mut target, expected)
+                .map_err(|err| anyhow!("Recovery file digest differs: {err:?}"))?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            if let Err(cleanup_error) = delete_staged_file(HANDLE(target.as_raw_handle())) {
+                log::warn!("Unable to remove an incomplete recovery file: {cleanup_error}");
+            }
+            return Err(error);
+        }
+    }
+    backup.persist();
+    Ok(backup_path)
 }
 
 fn create_protected_file(path: &Path) -> ResultType<File> {

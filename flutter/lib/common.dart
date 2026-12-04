@@ -29,6 +29,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 
 import '../consts.dart';
+import 'common/cognitiva_uri_guard.dart';
 import 'common/widgets/overlay.dart';
 import 'mobile/pages/file_manager_page.dart';
 import 'mobile/pages/remote_page.dart';
@@ -2402,6 +2403,17 @@ bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
 }
 
 List<String>? urlLinkToCmdArgs(Uri uri) {
+  // Branded Windows links are an explicit, user-initiated handoff from
+  // RemoteSuporte. Reject foreign schemes, password/configuration links and
+  // noncanonical commands before any URI-specific side effects run.
+  // Original RustDesk and other custom clients keep their existing handling.
+  if (isWindows &&
+      bind.mainGetAppNameSync() == 'CognitivaRemote' &&
+      !isAllowedCognitivaConnectionUri(uri)) {
+    debugPrint('Cognitiva Remote declined an unsupported external link.');
+    return null;
+  }
+
   String? command;
   String? id;
   final options = [
@@ -3634,12 +3646,10 @@ Future<bool> setServerConfig(
   config.relayServer = removeEndSlash(config.relayServer.trim());
   config.apiServer = removeEndSlash(config.apiServer.trim());
   config.key = config.key.trim();
-  if (controllers != null) {
-    controllers[0].text = config.idServer;
-    controllers[1].text = config.relayServer;
-    controllers[2].text = config.apiServer;
-    controllers[3].text = config.key;
-  }
+  // Validate before updating form fields. A rejected import must not leave
+  // the UI showing settings which were never saved.
+  if (controllers != null && controllers.length < 4) return false;
+  if (errMsgs != null && errMsgs.length < 3) return false;
   // id
   if (config.idServer.isNotEmpty && errMsgs != null) {
     errMsgs[0].value = translate(await bind.mainTestIfValidServer(
@@ -3656,23 +3666,85 @@ Future<bool> setServerConfig(
       return false;
     }
   }
-  // api
-  if (config.apiServer.isNotEmpty && errMsgs != null) {
-    if (!config.apiServer.startsWith('http://') &&
-        !config.apiServer.startsWith('https://')) {
-      errMsgs[2].value =
-          '${translate("API Server")}: ${translate("invalid_http")}';
+  // Validate the API endpoint regardless of whether this call has a form
+  // error widget (imports may call setServerConfig without errMsgs).
+  // Do not accept credentials in the URL or malformed/non-HTTP endpoints.
+  if (config.apiServer.isNotEmpty) {
+    final apiUri = Uri.tryParse(config.apiServer);
+    if (apiUri == null ||
+        (apiUri.scheme != 'http' && apiUri.scheme != 'https') ||
+        !apiUri.hasAuthority ||
+        apiUri.host.isEmpty ||
+        apiUri.userInfo.isNotEmpty ||
+        apiUri.hasFragment) {
+      if (errMsgs != null && errMsgs.length > 2) {
+        errMsgs[2].value =
+            '${translate("API Server")}: ${translate("invalid_http")}';
+      }
       return false;
     }
   }
+  // Cognitiva: a four-option change is not a database transaction. Keep a
+  // best-effort snapshot for failure recovery, and verify each stored option
+  // before presenting the imported configuration as successfully applied.
+  final keys = <String>[
+    'custom-rendezvous-server', 'relay-server', 'api-server', 'key'
+  ];
+  final values = <String>[
+    config.idServer, config.relayServer, config.apiServer, config.key
+  ];
   final oldApiServer = await bind.mainGetApiServer();
-
-  // should set one by one
-  await bind.mainSetOption(
-      key: 'custom-rendezvous-server', value: config.idServer);
-  await bind.mainSetOption(key: 'relay-server', value: config.relayServer);
-  await bind.mainSetOption(key: 'api-server', value: config.apiServer);
-  await bind.mainSetOption(key: 'key', value: config.key);
+  if (isCognitivaRemoteDistribution) {
+    final previous = <String>[];
+    try {
+      for (final key in keys) {
+        if (isOptionFixed(key)) return false;
+        previous.add(bind.mainGetOptionSync(key: key));
+      }
+    } catch (_) {
+      return false;
+    }
+    var attempted = -1;
+    try {
+      for (var i = 0; i < keys.length; i++) {
+        attempted = i;
+        await bind.mainSetOption(key: keys[i], value: values[i]);
+        if (bind.mainGetOptionSync(key: keys[i]) != values[i]) {
+          throw StateError('Server option not confirmed');
+        }
+      }
+    } catch (_) {
+      // Rollback is best effort, not atomic. Never log configuration values.
+      // Include the option whose write failed: it might have been persisted.
+      var restored = true;
+      for (var i = attempted; i >= 0; i--) {
+        try {
+          await bind.mainSetOption(key: keys[i], value: previous[i]);
+          if (bind.mainGetOptionSync(key: keys[i]) != previous[i]) {
+            restored = false;
+          }
+        } catch (_) {
+          restored = false;
+        }
+      }
+      if (!restored) {
+        // Do not claim recovery after a partially persisted configuration.
+        debugPrint('Cognitiva Remote: server configuration recovery unconfirmed.');
+      }
+      return false;
+    }
+  } else {
+    // Keep the original sequential storage for upstream and custom clients.
+    for (var i = 0; i < keys.length; i++) {
+      await bind.mainSetOption(key: keys[i], value: values[i]);
+    }
+  }
+  if (controllers != null) {
+    controllers[0].text = config.idServer;
+    controllers[1].text = config.relayServer;
+    controllers[2].text = config.apiServer;
+    controllers[3].text = config.key;
+  }
   final newApiServer = await bind.mainGetApiServer();
   if (oldApiServer.isNotEmpty &&
       oldApiServer != newApiServer &&
@@ -3858,10 +3930,51 @@ class _LogoState extends State<_Logo> {
   }
 }
 
-// max 300 x 60
-Widget loadLogo() => const _Logo();
+// Branding for the standard Cognitiva distribution. Preserve the existing
+// custom-client asset pipeline so tenant-provided branding keeps working.
+class _CognitivaLogo extends StatelessWidget {
+  const _CognitivaLogo();
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final asset = isDark
+        ? 'assets/cognitiva_remote_logo_dark.svg'
+        : 'assets/cognitiva_remote_logo_light.svg';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+      child: SizedBox(
+        width: 180,
+        height: 60,
+        child: Semantics(
+          label: 'Cognitiva Remote',
+          child: SvgPicture.asset(asset, fit: BoxFit.contain),
+        ),
+      ),
+    );
+  }
+}
+
+// Only the actual Cognitiva distribution may display Cognitiva assets.
+// Preserve both upstream RustDesk and independently branded custom clients.
+bool get isCognitivaRemoteDistribution =>
+    !bind.isCustomClient() &&
+    bind.mainGetAppNameSync() == 'CognitivaRemote';
+
+Widget loadLogo() =>
+    isCognitivaRemoteDistribution ? const _CognitivaLogo() : const _Logo();
 
 Widget loadIcon(double size) {
+  if (isCognitivaRemoteDistribution) {
+    return SvgPicture.asset(
+      'assets/cognitiva_remote_icon.svg',
+      width: size,
+      height: size,
+      semanticsLabel: 'Cognitiva Remote',
+    );
+  }
+  // Preserve custom-client icon resolution and existing asset fallbacks.
   return Image.asset('assets/icon.png',
       width: size,
       height: size,

@@ -43,6 +43,16 @@ fn finish_macos_update(result: hbb_common::ResultType<()>) -> Option<CoreMainAct
 /// If it returns [`Some`], the action determines whether to start the UI or report failure.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn core_main() -> Option<CoreMainAction> {
+    // The fork identity is opt-in and Windows-only. Set it before global_init
+    // reads configuration paths; signed custom-client configuration loaded
+    // later can still replace this default name.
+    #[cfg(all(windows, feature = "cognitiva-remote"))]
+    {
+        let mut name = config::APP_NAME.write().unwrap();
+        if name.as_str() == "RustDesk" {
+            *name = "CognitivaRemote".to_owned();
+        }
+    }
     // Before global_init: with drm its is_x11() can read Config (allow-drm-capture), and Config
     // loads from a path named after the custom client's app name. global_init's first two steps
     // run first, for the custom client: its signature check uses libsodium, and the probe child
@@ -319,6 +329,14 @@ pub fn core_main() -> Option<CoreMainAction> {
                 hbb_common::allow_err!(crate::platform::windows::uninstall_cert());
                 return None;
             } else if args[0] == "--install-idd" {
+                // The current IDD package is shared with upstream RustDesk.
+                // Never mutate it from the Cognitiva distribution until a
+                // separately owned driver has been implemented and reviewed.
+                #[cfg(all(windows, feature = "cognitiva-remote"))]
+                if crate::get_app_name() == "CognitivaRemote" {
+                    log::warn!("Cognitiva Remote shared IDD installation is disabled");
+                    return None;
+                }
                 #[cfg(windows)]
                 if crate::virtual_display_manager::is_virtual_display_supported() {
                     hbb_common::allow_err!(
@@ -334,12 +352,22 @@ pub fn core_main() -> Option<CoreMainAction> {
                 );
                 return None;
             } else if args[0] == "--uninstall-amyuni-idd" {
+                #[cfg(all(windows, feature = "cognitiva-remote"))]
+                if crate::get_app_name() == "CognitivaRemote" {
+                    log::warn!("Cognitiva Remote shared Amyuni IDD removal is disabled");
+                    return None;
+                }
                 #[cfg(windows)]
                 hbb_common::allow_err!(
                     crate::virtual_display_manager::amyuni_idd::uninstall_driver()
                 );
                 return None;
             } else if args[0] == "--install-remote-printer" {
+                #[cfg(all(windows, feature = "cognitiva-remote"))]
+                if crate::get_app_name() == "CognitivaRemote" {
+                    log::warn!("Cognitiva Remote shared remote printer installation is disabled");
+                    return None;
+                }
                 #[cfg(windows)]
                 if crate::platform::is_win_10_or_greater() {
                     match remote_printer::install_update_printer(&crate::get_app_name()) {
@@ -355,6 +383,11 @@ pub fn core_main() -> Option<CoreMainAction> {
                 }
                 return None;
             } else if args[0] == "--uninstall-remote-printer" {
+                #[cfg(all(windows, feature = "cognitiva-remote"))]
+                if crate::get_app_name() == "CognitivaRemote" {
+                    log::warn!("Cognitiva Remote shared remote printer removal is disabled");
+                    return None;
+                }
                 #[cfg(windows)]
                 if crate::platform::is_win_10_or_greater() {
                     remote_printer::uninstall_printer(&crate::get_app_name());

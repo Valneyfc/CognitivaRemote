@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Cognitiva Remote">
+  <title>Cognitiva Remote</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#328CE5"/>
+      <stop offset="1" stop-color="#12345B"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="26" fill="url(#bg)"/>
+  <rect x="20" y="25" width="88" height="62" rx="10" fill="none" stroke="#FFFFFF" stroke-width="7"/>
+  <path d="M64 87v13M43 101h42" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round"/>
+  <path d="m50 56 14-14 14 14M64 42v30" fill="none" stroke="#85BFFF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

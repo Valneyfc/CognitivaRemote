@@ -313,6 +313,8 @@ def linux_packaging_branch():
 
 def get_features(args):
     features = ['inline'] if not args.flutter else []
+    if windows and os.environ.get('COGNITIVA_REMOTE_BUILD') == '1':
+        features.append('cognitiva-remote')
     if args.hwcodec:
         features.append('hwcodec')
     if args.vram:
@@ -872,6 +874,23 @@ def build_flutter_windows(version, features, skip_portable_pack):
     os.chdir('flutter')
     system2('flutter build windows --release')
     os.chdir('..')
+    if windows and os.environ.get('COGNITIVA_REMOTE_BUILD') == '1':
+        # Validate the Flutter output before copying extras or handing the
+        # directory to the non-distributable preview packager.
+        bundle = Path(flutter_build_dir_2)
+        if not (bundle / 'CognitivaRemote.exe').is_file():
+            raise RuntimeError(
+                'Cognitiva Windows build did not produce CognitivaRemote.exe'
+            )
+        if not (bundle / 'librustdesk.dll').is_file():
+            raise RuntimeError(
+                'Cognitiva Windows build is missing librustdesk.dll'
+            )
+        if (bundle / 'rustdesk.exe').exists():
+            raise RuntimeError(
+                'Cognitiva Windows build output contains rustdesk.exe; '
+                'clean the stale upstream bundle before reviewing it'
+            )
     shutil.copy2('target/release/deps/dylib_virtual_display.dll',
                  flutter_build_dir_2)
     if skip_portable_pack:
@@ -911,6 +930,23 @@ def main():
             feats = ','.join(get_features(args))
         print(feats)
         return
+
+    # The independent Cognitiva build is an unpacked development bundle only.
+    # Prevent accidental use of the upstream self-extracting installer, whose
+    # services and uninstall routines have not been audited for coexistence.
+    if windows and os.environ.get('COGNITIVA_REMOTE_BUILD') == '1':
+        if not (args.flutter and args.portable and args.skip_portable_pack):
+            parser.error(
+                'COGNITIVA_REMOTE_BUILD=1 requires --flutter --portable '
+                '--skip-portable-pack; native EXE/MSI installation is blocked'
+            )
+        # A reused upstream DLL may report RustDesk identity despite the
+        # branded Flutter/runner build. Always compile the Cognitiva core.
+        if args.skip_cargo:
+            parser.error(
+                'COGNITIVA_REMOTE_BUILD=1 forbids --skip-cargo: '
+                'a fresh Cognitiva Rust core is required'
+            )
 
     if os.path.exists(exe_path):
         os.unlink(exe_path)

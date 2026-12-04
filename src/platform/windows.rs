@@ -103,6 +103,8 @@ mod acl;
 pub(crate) mod installer_files;
 mod installer_handoff;
 mod installer_shell;
+#[cfg(feature = "cognitiva-remote")]
+mod ownership_manifest;
 pub(crate) mod keyboard;
 mod verified_update;
 mod msi_registry;
@@ -544,6 +546,21 @@ fn fix_cursor_mask(
     return true;
 }
 
+// The identity used by the native service dispatcher and service-control
+// handlers must match the service installed by the Cognitiva MSI. Keep
+// customer-specific client names available on non-Cognitiva builds.
+#[cfg(feature = "cognitiva-remote")]
+const COGNITIVA_SERVICE_NAME: &str = "CognitivaRemote";
+
+fn windows_service_name() -> String {
+    let app_name = crate::get_app_name();
+    #[cfg(feature = "cognitiva-remote")]
+    if app_name == COGNITIVA_SERVICE_NAME {
+        return COGNITIVA_SERVICE_NAME.to_owned();
+    }
+    app_name
+}
+
 define_windows_service!(ffi_service_main, service_main);
 
 fn service_main(arguments: Vec<OsString>) {
@@ -554,7 +571,7 @@ fn service_main(arguments: Vec<OsString>) {
 
 pub fn start_os_service() {
     if let Err(e) =
-        windows_service::service_dispatcher::start(crate::get_app_name(), ffi_service_main)
+        windows_service::service_dispatcher::start(windows_service_name(), ffi_service_main)
     {
         log::error!("start_service failed: {}", e);
     }
@@ -674,7 +691,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
     };
 
     // Register system service event handler
-    let status_handle = service_control_handler::register(crate::get_app_name(), event_handler)?;
+    let status_handle = service_control_handler::register(windows_service_name(), event_handler)?;
 
     let next_status = ServiceStatus {
         // Should match the one from system service registry
@@ -949,6 +966,35 @@ pub fn send_sas() {
     extern "system" {
         pub fn SendSAS(AsUser: BOOL);
     }
+    // The Cognitiva distribution must not temporarily override the
+    // administrator's machine-wide SAS policy. Only send SAS if the existing
+    // policy already permits services (1 or 3). No registry writes occur here.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        let policy = RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey_with_flags(
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                KEY_READ,
+            )
+            .and_then(|key| key.get_value::<u32, _>("SoftwareSASGeneration"));
+        match policy {
+            Ok(1 | 3) => unsafe {
+                SendSAS(FALSE);
+            },
+            Ok(value) => {
+                log::warn!(
+                    "Cognitiva Remote SAS declined: Windows policy does not permit services ({value})"
+                );
+            }
+            Err(err) => {
+                log::warn!(
+                    "Cognitiva Remote SAS declined: Windows policy could not be read ({err})"
+                );
+            }
+        }
+        return;
+    }
+
     unsafe {
         log::info!("SAS received");
 
@@ -1247,6 +1293,18 @@ pub fn portable_service_logon_helper_paths() -> Option<(PathBuf, PathBuf)> {
     // If users report redirected/non-standard LocalAppData issues, switch to:
     // `BaseDirs::new()?.data_local_dir()` for Known Folder-based resolution.
     let user_dir = hbb_common::directories_next::UserDirs::new()?;
+    // Preserve the historic helper location for upstream RustDesk, while
+    // keeping the optional Cognitiva distribution out of that directory.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        let dir = user_dir
+            .home_dir()
+            .join("AppData")
+            .join("Local")
+            .join("cognitivaremote-sciter");
+        let dst = dir.join("CognitivaRemote.exe");
+        return Some((dir, dst));
+    }
     let dir = user_dir
         .home_dir()
         .join("AppData")
@@ -1350,11 +1408,27 @@ fn get_subkey(name: &str, wow: bool) -> String {
     }
 }
 
+#[cfg(feature = "cognitiva-remote")]
+const COGNITIVA_REGISTRY_ROOT: &str = "Software\\CognitivaRemote\\InstallState\\CognitivaRemote";
+
 fn get_valid_subkey() -> String {
     let app_name = crate::get_app_name();
+    #[cfg(feature = "cognitiva-remote")]
+    let subkey = if app_name == "CognitivaRemote" {
+        format!("{HKLM_PREFIX}{COGNITIVA_REGISTRY_ROOT}")
+    } else {
+        format!("{HKLM_PREFIX}Software\\{app_name}\\InstallState\\{app_name}")
+    };
+    #[cfg(not(feature = "cognitiva-remote"))]
     let subkey = format!("{HKLM_PREFIX}Software\\{app_name}\\InstallState\\{app_name}");
     if !get_reg_of(&subkey, "InstallLocation").is_empty() {
         return subkey;
+    }
+    // A branded Windows build must never treat the upstream RustDesk
+    // installation as its own through the IS1 legacy registry fallback.
+    #[cfg(feature = "cognitiva-remote")]
+    if app_name == "CognitivaRemote" {
+        return get_subkey(&app_name, false);
     }
     let subkey = get_subkey(IS1, false);
     if !get_reg_of(&subkey, "InstallLocation").is_empty() {
@@ -1524,11 +1598,21 @@ pub fn copy_raw_cmd(src_raw: &str, _raw: &str, _path: &str) -> ResultType<String
 }
 
 pub fn copy_exe_cmd(src_exe: &str, exe: &str, path: &str) -> ResultType<String> {
-    let main_exe = copy_raw_cmd(src_exe, exe, path)?;
+    let mut main_exe = copy_raw_cmd(src_exe, exe, path)?;
+    // XCOPY's /C masks copy failures, and the original script does not test
+    // the broker copy result. A partial Cognitiva payload must fail closed.
+    let mut broker_copy_check = "";
+    if cfg!(feature = "cognitiva-remote")
+        && crate::get_app_name() == "CognitivaRemote"
+    {
+        main_exe = main_exe.replace(" /C /I ", " /I ");
+        main_exe.push_str("\r\nif errorlevel 1 exit /b 21");
+        broker_copy_check = " || exit /b 22";
+    }
     Ok(format!(
         "
         {main_exe}
-        copy /Y \"{ORIGIN_PROCESS_EXE}\" \"{path}\\{broker_exe}\"
+        copy /Y \"{ORIGIN_PROCESS_EXE}\" \"{path}\\{broker_exe}\"{broker_copy_check}
         ",
         ORIGIN_PROCESS_EXE = win_topmost_window::ORIGIN_PROCESS_EXE,
         broker_exe = win_topmost_window::INJECTED_PROCESS_EXE,
@@ -1548,8 +1632,13 @@ pub fn rename_exe_cmd(src_exe: &str, path: &str) -> ResultType<String> {
     } else {
         Ok(format!(
             "
-        move /Y \"{path}\\{src_exe_filename}\" \"{path}\\{app_name}.exe\"
+        move /Y \"{path}\\{src_exe_filename}\" \"{path}\\{app_name}.exe\"{move_check}
         ",
+            move_check = if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+                " || exit /b 23"
+            } else {
+                ""
+            },
         ))
     }
 }
@@ -1607,6 +1696,15 @@ fn get_after_install(
             .get_value("FIREWALLRULES")
     });
     let nested_exe = escape_nested_cmd_ampersands(exe);
+    // Do not permanently change the system-wide SAS policy when installing
+    // Cognitiva beside RustDesk. A trusted service can use existing policy.
+    let set_sas_policy = if cfg!(feature = "cognitiva-remote")
+        && app_name == "CognitivaRemote"
+    {
+        ""
+    } else {
+        "reg add HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System /f /v SoftwareSASGeneration /t REG_DWORD /d 1"
+    };
 
     // reg delete HKEY_CURRENT_USER\Software\Classes for
     // https://github.com/rustdesk/rustdesk/commit/f4bdfb6936ae4804fc8ab1cf560db192622ad01a
@@ -1660,7 +1758,7 @@ fn get_after_install(
     netsh advfirewall firewall add rule name=\"{app_name} Service\" dir=in action=allow program=\"{exe}\" enable=yes
     )
     {create_service}
-    reg add HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System /f /v SoftwareSASGeneration /t REG_DWORD /d 1
+    {set_sas_policy}
     ", create_service=get_create_service(&exe))
 }
 
@@ -1670,6 +1768,18 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
     if get_windows_installer_state(&installed_subkey)? == Some(true) {
         bail!("Cannot install the EXE package over an existing MSI installation");
     }
+    // A fresh Cognitiva installation has no own uninstall registry entry.
+    // Never attempt to uninstall RustDesk as a preliminary step; only remove
+    // a previous Cognitiva install when its own location is registered.
+    #[cfg(feature = "cognitiva-remote")]
+    let uninstall_str = if crate::get_app_name() == "CognitivaRemote"
+        && get_reg_of(&get_valid_subkey(), "InstallLocation").is_empty()
+    {
+        String::new()
+    } else {
+        get_uninstall(false, false)?
+    };
+    #[cfg(not(feature = "cognitiva-remote"))]
     let uninstall_str = get_uninstall(false, false)?;
     let mut path = path.trim_end_matches('\\').to_owned();
     let (subkey, _path, start_menu, exe) = get_default_install_info();
@@ -1747,7 +1857,12 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{start_menu}\\\"
         );
         reg_value_start_menu_shortcuts = "1".to_owned();
     }
-    let install_printer = options.contains("printer") && is_win_10_or_greater();
+    // Until driver ownership is independent, a branded EXE must not alter
+    // the remote-printer installation shared with the upstream distribution.
+    let install_printer = options.contains("printer")
+        && is_win_10_or_greater()
+        && !(cfg!(feature = "cognitiva-remote")
+            && crate::get_app_name() == "CognitivaRemote");
     if install_printer {
         reg_value_printer = "1".to_owned();
     }
@@ -1788,7 +1903,11 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
 ")
     };
 
-    let install_remote_printer = if install_printer {
+    let install_remote_printer = if cfg!(feature = "cognitiva-remote")
+        && crate::get_app_name() == "CognitivaRemote"
+    {
+        String::new()
+    } else if install_printer {
         // No need to use `|| true` here.
         // The script will not exit even if `--install-remote-printer` panics.
         format!("\"{}\" --install-remote-printer", &src_exe)
@@ -1809,6 +1928,36 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
         &exe,
         true,
     )?;
+    // Snapshot the source payload before elevation, and stage it in the
+    // existing ACL-protected installer handoff. This is provenance metadata,
+    // not authorization for deletion of installed files.
+    #[cfg(feature = "cognitiva-remote")]
+    let manifest_file = if crate::get_app_name() == "CognitivaRemote" {
+        let source_dir = std::path::Path::new(&src_exe)
+            .parent()
+            .ok_or_else(|| anyhow!("Cognitiva source executable has no directory"))?;
+        let bytes = ownership_manifest::build_source_manifest(source_dir, std::path::Path::new(&src_exe))?;
+        let staging_path = installer_handoff::directory::path()?.with_extension("json");
+        Some(installer_files::ProtectedInstallFile::new(
+            &staging_path,
+            &bytes,
+        )?)
+    } else {
+        None
+    };
+    #[cfg(feature = "cognitiva-remote")]
+    let copy_ownership_manifest = if let Some(file) = manifest_file.as_ref() {
+        let from = installer_shell::path_for_cmd_environment(file.path())?;
+        format!(
+            "copy /Y \"{from}\" \"{path}\\{}\" > nul || exit /b 1",
+            ownership_manifest::MANIFEST_FILE
+        )
+    } else {
+        String::new()
+    };
+    #[cfg(not(feature = "cognitiva-remote"))]
+    let copy_ownership_manifest = String::new();
+
     // Remember to check if `update_me` need to be changed if changing the `cmds`.
     // No need to merge the existing dup code, because the code in these two functions are too critical.
     // New code should be written in a common function.
@@ -1818,6 +1967,7 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
 chcp 65001
 md \"{path}\"
 {copy_exe}
+{copy_ownership_manifest}
 reg add {subkey} /f
 reg add {subkey} /f /v DisplayIcon /t REG_SZ /d \"{display_icon}\"
 reg add {subkey} /f /v DisplayName /t REG_SZ /d \"{app_name}\"
@@ -1849,16 +1999,35 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
         sleep = if debug { "timeout 300" } else { "" },
         dels = if debug { "" } else { &dels },
         copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
+        copy_ownership_manifest = copy_ownership_manifest,
         import_config = get_import_config(&exe),
     );
+    let mut staged_files = vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file];
+    #[cfg(feature = "cognitiva-remote")]
+    if let Some(file) = manifest_file {
+        staged_files.push(file);
+    }
     run_cmds(
         InstallCommands {
             script: cmds,
-            files: vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file],
+            files: staged_files,
         },
         debug,
         "install",
     )?;
+    // The source snapshot is not enough: check the files actually present in
+    // the target directory before reporting installation completion.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        let result = ownership_manifest::verify_installed_payload(
+            std::path::Path::new(&path),
+        )?;
+        log::info!(
+            "Cognitiva Remote installed payload matched manifest: {} files, {} bytes",
+            result.files_verified,
+            result.bytes_verified
+        );
+    }
     run_after_run_cmds(silent);
     Ok(())
 }
@@ -1873,6 +2042,8 @@ pub fn run_after_install() -> ResultType<()> {
 }
 
 pub fn run_before_uninstall() -> ResultType<()> {
+    #[cfg(feature = "cognitiva-remote")]
+    verify_cognitiva_own_installation()?;
     run_cmds(get_before_uninstall(true)?, true, "before_install")
 }
 
@@ -1912,7 +2083,101 @@ fn get_before_uninstall(kill_self: bool) -> ResultType<String> {
 /// The `uninstall_printer` parameter determines whether the command to uninstall the remote printer
 /// is included in the generated uninstall script. If `uninstall_printer` is `false`, the printer
 /// related command is omitted from the script.
+#[cfg(feature = "cognitiva-remote")]
+fn inventory_cognitiva_residual_files() -> ResultType<usize> {
+    // Inventory only: XCOPY currently installs an entire directory without
+    // recording which files it owns. It would be unsafe to delete arbitrary
+    // descendants or assume that every file belongs to Cognitiva.
+    if crate::get_app_name() != "CognitivaRemote" {
+        return Ok(0);
+    }
+    verify_cognitiva_own_installation()?;
+    let key = get_valid_subkey();
+    let path = get_reg_of(&key, "InstallLocation");
+    let root = std::path::PathBuf::from(path.trim_end_matches('\\'));
+    let mut pending = vec![root];
+    let mut count = 0usize;
+    const MAX_INVENTORY_ENTRIES: usize = 100_000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    use std::os::windows::fs::MetadataExt;
+
+    while let Some(dir) = pending.pop() {
+        for item in std::fs::read_dir(&dir)? {
+            let item = item?;
+            count += 1;
+            if count > MAX_INVENTORY_ENTRIES {
+                bail!("Cognitiva Remote residual inventory exceeded its size limit");
+            }
+            let metadata = std::fs::symlink_metadata(item.path())?;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                bail!("Cognitiva Remote residual inventory found a redirected entry");
+            }
+            if metadata.is_dir() {
+                pending.push(item.path());
+            } else if !metadata.is_file() {
+                bail!("Cognitiva Remote residual inventory found an unsupported entry");
+            }
+        }
+    }
+    log::warn!(
+        "Cognitiva Remote uninstall will retain {count} installation entries pending ownership-verified cleanup"
+    );
+    Ok(count)
+}
+
+#[cfg(feature = "cognitiva-remote")]
+fn verify_cognitiva_own_installation() -> ResultType<()> {
+    if crate::get_app_name() != "CognitivaRemote" {
+        return Ok(());
+    }
+    let key = get_valid_subkey();
+    let installed_location = get_reg_of(&key, "InstallLocation");
+    if installed_location.is_empty() {
+        bail!("Cognitiva Remote uninstall blocked: no own installation record");
+    }
+    let install_dir = std::path::Path::new(installed_location.trim_end_matches('\\'));
+    if !install_dir.is_absolute()
+        || install_dir.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        })
+        || install_dir.file_name() != Some(std::ffi::OsStr::new("CognitivaRemote"))
+    {
+        bail!("Cognitiva Remote uninstall blocked: unexpected installation directory");
+    }
+    // Reject junctions and other reparse points at every ancestor of the
+    // recorded directory. A filename check alone does not prevent an
+    // administrator-triggered recursive deletion from following redirection.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        for ancestor in install_dir.ancestors() {
+            let metadata = std::fs::symlink_metadata(ancestor)?;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                bail!("Cognitiva Remote uninstall blocked: redirected installation directory");
+            }
+        }
+    }
+    let installed_exe = install_dir.join("CognitivaRemote.exe");
+    let metadata = std::fs::symlink_metadata(&installed_exe)?;
+    if !metadata.is_file() {
+        bail!("Cognitiva Remote uninstall blocked: expected executable not found");
+    }
+    #[cfg(windows)]
+    if std::os::windows::fs::MetadataExt::file_attributes(&metadata) & 0x0400 != 0 {
+        bail!("Cognitiva Remote uninstall blocked: redirected executable");
+    }
+    Ok(())
+}
+
 fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String> {
+    // A common verification is reused by uninstall, service removal and
+    // explicit updates so no administrative entrypoint skips ownership checks.
+    #[cfg(feature = "cognitiva-remote")]
+    verify_cognitiva_own_installation()?;
     let (subkey, path, start_menu, _) = get_install_info();
     let installer_state = get_windows_installer_state(&subkey)?;
     if let Some(product_code) = get_msi_product_code(&subkey, installer_state)? {
@@ -1927,11 +2192,39 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_path) = exe.to_str() {
             uninstall_cert_cmd = format!("\"{}\" --uninstall-cert", exe_path);
-            if uninstall_printer {
+            if uninstall_printer
+                && !(cfg!(feature = "cognitiva-remote")
+                    && crate::get_app_name() == "CognitivaRemote")
+            {
                 uninstall_printer_cmd = format!("\"{}\" --uninstall-remote-printer", &exe_path);
             }
         }
     }
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        inventory_cognitiva_residual_files()?;
+    }
+    // Recursive cmd.exe deletion can follow a path replaced after the
+    // registry/metadata check (TOCTOU). For Cognitiva, leave the two directory
+    // trees for a future handle-based, verified cleanup implementation. The
+    // upstream product retains its original uninstall behavior.
+    let (remove_install_tree, remove_start_menu_tree) =
+        if cfg!(feature = "cognitiva-remote")
+            && crate::get_app_name() == "CognitivaRemote"
+        {
+            log::warn!(
+                "Cognitiva Remote uninstall skips recursive directory deletion; residual files require a verified cleanup"
+            );
+            (
+                "echo WARNING: Cognitiva Remote application files were preserved for safe cleanup".to_owned(),
+                "echo WARNING: Cognitiva Remote Start Menu directory was preserved for safe cleanup".to_owned(),
+            )
+        } else {
+            (
+                format!("if exist \"{path}\" rd /s /q \"{path}\""),
+                format!("if exist \"{start_menu}\" rd /s /q \"{start_menu}\""),
+            )
+        };
     Ok(format!(
         "
     {before_uninstall}
@@ -1939,13 +2232,21 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
     {uninstall_cert_cmd}
     reg delete {subkey} /f
     {uninstall_amyuni_idd}
-    if exist \"{path}\" rd /s /q \"{path}\"
-    if exist \"{start_menu}\" rd /s /q \"{start_menu}\"
+    {remove_install_tree}
+    {remove_start_menu_tree}
     if exist \"%PUBLIC%\\Desktop\\{app_name}.lnk\" del /f /q \"%PUBLIC%\\Desktop\\{app_name}.lnk\"
     if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" del /f /q \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\"
     ",
         before_uninstall=get_before_uninstall(kill_self)?,
-        uninstall_amyuni_idd=get_uninstall_amyuni_idd(),
+        remove_install_tree=remove_install_tree,
+        remove_start_menu_tree=remove_start_menu_tree,
+        uninstall_amyuni_idd=if cfg!(feature = "cognitiva-remote")
+            && crate::get_app_name() == "CognitivaRemote"
+        {
+            String::new()
+        } else {
+            get_uninstall_amyuni_idd()
+        },
         app_name = crate::get_app_name(),
     ))
 }
@@ -2075,6 +2376,14 @@ fn get_public_base_dir() -> PathBuf {
 
 #[inline]
 pub fn get_custom_client_staging_dir() -> PathBuf {
+    // Keep staging files for a Cognitiva distribution separate from upstream
+    // RustDesk; legacy/custom-client behavior is not changed.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        return get_public_base_dir()
+            .join("CognitivaRemote")
+            .join("CognitivaRemoteCustomClientStaging");
+    }
     get_public_base_dir()
         .join("RustDesk")
         .join("RustDeskCustomClientStaging")
@@ -2247,7 +2556,105 @@ pub fn is_win_10_or_greater() -> bool {
     unsafe { is_windows_10_or_greater() > 0 }
 }
 
+// Read-only update diagnostics. An interrupted update is never silently
+// promoted to successful, nor repaired by deleting or replacing any files.
+#[cfg(feature = "cognitiva-remote")]
+fn inspect_cognitiva_pending_update() {
+    if crate::get_app_name() != "CognitivaRemote" {
+        return;
+    }
+    let subkey = get_valid_subkey();
+    let marker = get_reg_of(&subkey, "UpdatePending");
+    if marker.is_empty() {
+        return;
+    }
+    if marker != "1" {
+        log::error!(
+            "Cognitiva Remote update state is unknown; administrative review required"
+        );
+        return;
+    }
+    log::warn!(
+        "Cognitiva Remote detected an unfinished EXE update (UpdatePending=1)"
+    );
+    if let Err(err) = verify_cognitiva_own_installation() {
+        log::error!(
+            "Cognitiva Remote pending update has an invalid installation record: {err}"
+        );
+        return;
+    }
+    let path = get_reg_of(&subkey, "InstallLocation");
+    // A prior fully verified baseline is stored only for diagnostics. A
+    // complete process restart must not mistake a partial copy for an
+    // installed, authorised version or resume services automatically.
+    let previous_digest = get_reg_of(&subkey, "UpdatePreviousManifestSha256");
+    let recovery_path = get_reg_of(&subkey, "UpdateRecoveryPath");
+    if !recovery_path.is_empty() {
+        match ownership_manifest::verify_persisted_recovery_pair(
+            std::path::Path::new(&recovery_path),
+            &previous_digest,
+        ) {
+            Ok(()) => log::warn!(
+                "Cognitiva Remote original EXE and manifest have verified persistent recovery copies; manual recovery review is still required"
+            ),
+            Err(error) => log::error!(
+                "Cognitiva Remote persistent recovery pair cannot be verified: {error}"
+            ),
+        }
+    }
+    if !previous_digest.is_empty() {
+        if previous_digest.len() != 64
+            || !previous_digest.bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            log::error!("Cognitiva Remote pending update has malformed previous baseline metadata");
+        } else {
+            match ownership_manifest::verified_installed_baseline_digest(
+                std::path::Path::new(&path),
+            ) {
+                Ok(current) if current.eq_ignore_ascii_case(&previous_digest) => log::warn!(
+                    "Cognitiva Remote original installed baseline remains intact; operator verification is required before resuming services"
+                ),
+                Ok(_) => log::warn!(
+                    "Cognitiva Remote original baseline changed during interrupted update; verified repair is required"
+                ),
+                Err(error) => log::error!(
+                    "Cognitiva Remote original baseline cannot be verified: {error}"
+                ),
+            }
+        }
+    }
+    match ownership_manifest::verify_installed_payload(std::path::Path::new(&path)) {
+        Ok(summary) => {
+            log::warn!(
+                "Cognitiva Remote pending update payload is consistent ({} files, {} bytes), but registry version commit remains unconfirmed; a controlled recovery is required",
+                summary.files_verified,
+                summary.bytes_verified
+            );
+        }
+        Err(err) => {
+            log::error!(
+                "Cognitiva Remote pending update payload is not verified; do not consider the update complete: {err}"
+            );
+            // Do not treat the manifest as deletion authority. A bounded
+            // read-only report identifies whether retrying a verified update
+            // is required; no files or registry entries are modified here.
+            match ownership_manifest::diagnose_partial_update(std::path::Path::new(&path)) {
+                Ok(summary) => log::warn!(
+                    "Cognitiva Remote recovery diagnosis: expected={}, verified={}, missing={}, mismatched={}, unreadable={}; only a new verified update can repair the payload",
+                    summary.expected, summary.verified, summary.missing,
+                    summary.mismatched, summary.unreadable
+                ),
+                Err(diagnostic_error) => log::error!(
+                    "Cognitiva Remote recovery diagnosis was rejected: {diagnostic_error}"
+                ),
+            }
+        }
+    }
+}
+
 pub fn bootstrap() -> bool {
+    #[cfg(feature = "cognitiva-remote")]
+    inspect_cognitiva_pending_update();
     if let Ok(lic) = get_license_from_exe_name() {
         *config::EXE_RENDEZVOUS_SERVER.write().unwrap() = lic.host.clone();
     }
@@ -3221,6 +3628,13 @@ pub fn user_accessible_folder() -> ResultType<PathBuf> {
 
 #[inline]
 pub fn uninstall_cert() -> ResultType<()> {
+    // The underlying native routine deletes RustDesk test certificates,
+    // which may be used by a separate upstream installation.
+    #[cfg(feature = "cognitiva-remote")]
+    if crate::get_app_name() == "CognitivaRemote" {
+        log::warn!("Cognitiva Remote shared certificate cleanup is disabled");
+        return Ok(());
+    }
     cert::uninstall_cert()
 }
 
@@ -3394,6 +3808,11 @@ pub fn try_lock_tray_single_instance() -> bool {
 /// Returns `true` on failure or cancellation so the caller keeps running.
 /// Successful removal exits this process instead of returning.
 pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {
+    #[cfg(feature = "cognitiva-remote")]
+    if let Err(err) = verify_cognitiva_own_installation() {
+        log::error!("Refusing Cognitiva service removal: {err}");
+        return true;
+    }
     log::info!("Uninstalling service...");
     if is_self_service_running() {
         // UI/tray/CLI callers are synchronous. Refresh the file before killing its source.
@@ -3485,6 +3904,12 @@ pub fn install_service() -> bool {
         return true;
     };
     log::info!("Installing service...");
+    // Do not create a service from an unrelated/default executable path.
+    #[cfg(feature = "cognitiva-remote")]
+    if let Err(err) = verify_cognitiva_own_installation() {
+        log::error!("Refusing Cognitiva service installation: {err}");
+        return true;
+    }
     let (_, path, _, exe) = get_install_info();
     let previous_stop_service = Config::get_option("stop-service");
     Config::set_option("stop-service".into(), "".into());
@@ -3546,6 +3971,8 @@ fn get_directory_size_kb(path: &str) -> u64 {
 }
 
 pub fn update_me(debug: bool) -> ResultType<()> {
+    #[cfg(feature = "cognitiva-remote")]
+    verify_cognitiva_own_installation()?;
     let app_name = crate::get_app_name();
     let src_exe = std::env::current_exe()?.to_string_lossy().to_string();
     let (subkey, path, _, exe) = get_install_info();
@@ -3554,6 +3981,12 @@ pub fn update_me(debug: bool) -> ResultType<()> {
         bail!("{} is not installed.", &app_name);
     }
     let is_msi = is_msi_installed().ok();
+    // MSI upgrades use Windows Installer component tracking, not EXE XCOPY.
+    // Keep the Cognitiva EXE update out of that ownership domain.
+    #[cfg(feature = "cognitiva-remote")]
+    if app_name == "CognitivaRemote" && is_msi != Some(false) {
+        bail!("Cognitiva Remote EXE update requires a confirmed non-MSI installation");
+    }
     let reg_msi_key = get_reg_msi_key(&subkey, is_msi)?;
 
     let app_exe_name = &format!("{}.exe", &app_name);
@@ -3576,14 +4009,12 @@ pub fn update_me(debug: bool) -> ResultType<()> {
         .map(|pid| get_session_id_of_process(pid.as_u32()))
         .flatten()
         .collect::<Vec<_>>();
-    kill_process_by_pids(&app_exe_name, main_window_pids)?;
     let tray_pids = crate::platform::get_pids_of_process_with_args(&app_exe_name, &["--tray"]);
     let tray_sessions = tray_pids
         .iter()
         .map(|pid| get_session_id_of_process(pid.as_u32()))
         .flatten()
         .collect::<Vec<_>>();
-    kill_process_by_pids(&app_exe_name, tray_pids)?;
     let is_service_running = is_self_service_running();
 
     let mut version_major = "0";
@@ -3660,6 +4091,162 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
         format!("{}{}", reg_cmd_main, reg_cmd_msi)
     };
 
+    // Only mark the Cognitiva EXE version as updated AFTER the installed
+    // payload passes verification. The original upstream/MSI flow is retained.
+    let (early_registry_update, deferred_registry_update) =
+        if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+            (String::new(), reg_cmd)
+        } else {
+            (reg_cmd, String::new())
+        };
+
+    // An update may terminate between copying payload files and recording
+    // the verified version. Persist a diagnostic marker in Cognitiva's own
+    // install registry key before making any changes. Retrying the update is
+    // permitted; the marker is removed only after the verified version write.
+    #[cfg(feature = "cognitiva-remote")]
+    if app_name == "CognitivaRemote" {
+        match get_reg_of(&subkey, "UpdatePending").as_str() {
+            "" => {}
+            "1" => {
+                log::warn!(
+                    "Cognitiva Remote detected an incomplete previous update; retrying with a new verified payload"
+                );
+            }
+            _ => {
+                bail!(
+                    "Cognitiva Remote update blocked: unexpected persisted update state"
+                );
+            }
+        }
+    }
+    // Preserve the digest of an already verified installation for limited
+    // failure recovery. Old installations without a valid manifest remain
+    // eligible for explicit updates, but cannot be restarted automatically
+    // after a failed copy. Never treat this snapshot as a rollback image.
+    #[cfg(feature = "cognitiva-remote")]
+    let previous_baseline_digest = if app_name == "CognitivaRemote"
+        && get_reg_of(&subkey, "UpdatePending").is_empty()
+    {
+        match ownership_manifest::verified_installed_baseline_digest(
+            std::path::Path::new(&path),
+        ) {
+            Ok(digest) => Some(digest),
+            Err(error) => {
+                log::warn!("Cognitiva Remote previous baseline is not verified; automatic recovery disabled: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    // Prepare bounded, individually hash-checked backup inputs in protected
+    // installer staging. They survive the UAC handoff only; this is NOT a
+    // durable recovery archive and they are never copied back automatically.
+    // An inaccessible running EXE must not turn an ordinary verified update
+    // into an irreversible failure: record the limitation and continue.
+    #[cfg(feature = "cognitiva-remote")]
+    let previous_staged_files = if app_name == "CognitivaRemote" {
+        if let Some(ref baseline_sha256) = previous_baseline_digest {
+            let root = std::path::Path::new(&path);
+            let backup = (|| -> ResultType<Vec<installer_files::ProtectedInstallFile>> {
+                let exe_hash = ownership_manifest::verified_original_exe_sha256(root)?;
+                let original_exe = root.join("CognitivaRemote.exe");
+                let exe_copy = installer_files::ProtectedInstallFile::copy_verified(
+                    &original_exe,
+                    &exe_hash,
+                )?;
+                let manifest_copy = installer_files::ProtectedInstallFile::copy_verified(
+                    &root.join(ownership_manifest::MANIFEST_FILE),
+                    baseline_sha256,
+                )?;
+                Ok(vec![exe_copy, manifest_copy])
+            })();
+            match backup {
+                Ok(files) => {
+                    log::info!("Cognitiva Remote staged two hash-verified temporary recovery inputs; no automatic rollback is enabled");
+                    files
+                }
+                Err(error) => {
+                    log::warn!("Cognitiva Remote temporary protected backup unavailable: {error}");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+
+    // Persist a verified pair before elevated file replacement. A pending
+    // retry must keep its original recovery reference; an inaccessible
+    // previous version is never claimed to be backed up.
+    #[cfg(feature = "cognitiva-remote")]
+    let persistent_recovery_path = if app_name == "CognitivaRemote" {
+        if let Some(ref baseline_sha) = previous_baseline_digest {
+            let result = (|| -> ResultType<PathBuf> {
+                let original = std::path::Path::new(&path);
+                let exe_sha = ownership_manifest::verified_original_exe_sha256(original)?;
+                installer_files::preserve_verified_recovery_pair(original, &exe_sha, baseline_sha)
+            })();
+            match result {
+                Ok(path) => {
+                    log::info!("Cognitiva Remote protected recovery pair persisted; recovery remains manual");
+                    Some(path)
+                }
+                Err(error) => {
+                    log::warn!("Cognitiva Remote persistent recovery pair unavailable: {error}");
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // Persist the last fully checked baseline ONLY for a fresh update.
+    // Retrying UpdatePending=1 must never overwrite the earlier recovery
+    // reference with an already partially copied package.
+    let begin_update_marker =
+        if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+            #[cfg(feature = "cognitiva-remote")]
+            let recovery_record = if let Some(recovery_path) = persistent_recovery_path.as_ref() {
+                let safe_path = installer_shell::path_for_cmd_environment(recovery_path)?;
+                format!(
+                    "reg add {subkey} /f /v UpdateRecoveryPath /t REG_SZ /d \"{safe_path}\" || exit /b 31"
+                )
+            } else if get_reg_of(&subkey, "UpdatePending").is_empty() {
+                "reg delete {subkey} /v UpdateRecoveryPath /f > nul 2>&1".to_owned()
+            } else {
+                String::new()
+            };
+            #[cfg(not(feature = "cognitiva-remote"))]
+            let recovery_record = String::new();
+            #[cfg(feature = "cognitiva-remote")]
+            let baseline_record = if let Some(digest) = previous_baseline_digest.as_ref() {
+                format!(
+                    "reg add {subkey} /f /v UpdatePreviousManifestSha256 /t REG_SZ /d {digest} || exit /b 30"
+                )
+            } else if get_reg_of(&subkey, "UpdatePending").is_empty() {
+                // Do not retain a stale reference from an older transaction.
+                format!(
+                    "reg delete {subkey} /v UpdatePreviousManifestSha256 /f > nul 2>&1"
+                )
+            } else {
+                String::new()
+            };
+            #[cfg(not(feature = "cognitiva-remote"))]
+            let baseline_record = String::new();
+            format!(
+                "{recovery_record}\r\n{baseline_record}\r\nreg add {subkey} /f /v UpdatePending /t REG_SZ /d 1 || exit /b 26"
+            )
+        } else {
+            String::new()
+        };
     let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
     let restore_service_cmd = if is_service_running {
         format!("sc start {}", &app_name)
@@ -3667,17 +4254,81 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
         "".to_owned()
     };
 
+    // Keep the upstream restart in the first handoff. Cognitiva must not
+    // restart a partially replaced installation before digest verification.
+    let (early_service_restart, deferred_service_restart) =
+        if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+            (String::new(), restore_service_cmd)
+        } else {
+            (restore_service_cmd, String::new())
+        };
+
     // No need to check the install option here, `is_rd_printer_installed` rarely fails.
     let is_printer_installed = remote_printer::is_rd_printer_installed(&app_name).unwrap_or(false);
     // Do nothing if the printer is not installed or failed to query if the printer is installed.
-    let (uninstall_printer_cmd, install_printer_cmd) = if is_printer_installed {
-        (
-            format!("\"{}\" --uninstall-remote-printer", &src_exe),
-            format!("\"{}\" --install-remote-printer", &src_exe),
+    let (uninstall_printer_cmd, install_printer_cmd) =
+        if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+            ("".to_owned(), "".to_owned())
+        } else if is_printer_installed {
+            (
+                format!("\"{}\" --uninstall-remote-printer", &src_exe),
+                format!("\"{}\" --install-remote-printer", &src_exe),
+            )
+        } else {
+            ("".to_owned(), "".to_owned())
+        };
+
+    // Prepare the new source snapshot while the updater still has its verified
+    // source files. The protected handoff keeps the manifest available when
+    // the elevated installer replaces running files.
+    #[cfg(feature = "cognitiva-remote")]
+    let update_manifest_file = if app_name == "CognitivaRemote" {
+        let source_dir = std::path::Path::new(&src_exe)
+            .parent()
+            .ok_or_else(|| anyhow!("Cognitiva updater source has no parent directory"))?;
+        let bytes = ownership_manifest::build_source_manifest(source_dir, std::path::Path::new(&src_exe))?;
+        // Fail before stopping the service or touching registry state if the
+        // destination contains a redirected or conflicting payload entry.
+        ownership_manifest::preflight_update_destination(
+            std::path::Path::new(&path),
+            &bytes,
+        )?;
+        // The manifest lists the renamed final EXE, but XCOPY first writes
+        // its original basename. The broker copy is also an auxiliary write.
+        ownership_manifest::preflight_update_auxiliary_destinations(
+            std::path::Path::new(&path),
+            std::path::Path::new(&src_exe),
+            win_topmost_window::INJECTED_PROCESS_EXE,
+        )?;
+        let staging_path = installer_handoff::directory::path()?.with_extension("json");
+        Some(installer_files::ProtectedInstallFile::new(&staging_path, &bytes)?)
+    } else {
+        None
+    };
+    #[cfg(feature = "cognitiva-remote")]
+    let copy_update_manifest = if let Some(file) = update_manifest_file.as_ref() {
+        let from = installer_shell::path_for_cmd_environment(file.path())?;
+        format!(
+            "copy /Y \"{from}\" \"{path}\\{}\" > nul || exit /b 1",
+            ownership_manifest::MANIFEST_FILE
         )
     } else {
-        ("".to_owned(), "".to_owned())
+        String::new()
     };
+    #[cfg(not(feature = "cognitiva-remote"))]
+    let copy_update_manifest = String::new();
+
+    // Complete all fallible Cognitiva manifest checks and protected staging
+    // BEFORE terminating existing windows. Invalid updates must not interrupt
+    // the currently running application. The elevated script still performs
+    // its own process termination immediately before replacing files.
+    // For Cognitiva, the verified elevated BAT is responsible for stopping
+    // processes after UAC consent. Do not close the running UI if elevation is
+    // cancelled or if the protected manifest staging fails.
+    if !(cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote") {
+        kill_process_by_pids(&app_exe_name, main_window_pids)?;
+        kill_process_by_pids(&app_exe_name, tray_pids)?;
+    }
 
     // We do not try to remove all files in the old version.
     // Because I don't know whether additional files will be installed here after installation, such as drivers.
@@ -3694,27 +4345,41 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
     let cmds = format!(
         "
 chcp 65001
+{begin_update_marker}
 sc stop {app_name}
 taskkill /F /IM {app_name}.exe{filter}
-{reg_cmd}
 {copy_exe}
 {rename_exe}
+{copy_update_manifest}
+{early_registry_update}
 {remove_meta_toml}
-{restore_service_cmd}
+{early_service_restart}
 {uninstall_printer_cmd}
 {install_printer_cmd}
 {sleep}
     ",
         app_name = app_name,
+        begin_update_marker = begin_update_marker,
         copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
         rename_exe = rename_exe_cmd(&src_exe, &path)?,
+        copy_update_manifest = copy_update_manifest,
+        early_service_restart = early_service_restart,
         remove_meta_toml = remove_meta_toml_cmd(is_msi.unwrap_or(true), &path),
         sleep = if debug { "timeout 300" } else { "" },
     );
 
+    // For Cognitiva, do not relaunch windows on failure or an interrupted
+    // registry handoff. Upstream restores sessions as before.
+    let cognitiva_update = cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote";
+    let allow_ui_restore = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let restore_when_committed = Arc::clone(&allow_ui_restore);
     let _restore_session_guard = crate::common::SimpleCallOnReturn {
         b: true,
         f: Box::new(move || {
+            if cognitiva_update && !restore_when_committed.load(Ordering::SeqCst) {
+                log::warn!("Cognitiva Remote update incomplete; UI processes will not be relaunched");
+                return;
+            }
             let is_root = is_root();
             if tray_sessions.is_empty() {
                 log::info!("No tray process found.");
@@ -3769,8 +4434,107 @@ taskkill /F /IM {app_name}.exe{filter}
         }),
     };
 
-    run_cmds(cmds, debug, "update")?;
+    #[cfg(feature = "cognitiva-remote")]
+    let update_files = {
+        let mut files = update_manifest_file.into_iter().collect::<Vec<_>>();
+        // Retain protected backup objects until the elevated script finishes.
+        // The temporary files are cleaned as part of the normal handoff.
+        files.extend(previous_staged_files);
+        files
+    };
+    #[cfg(not(feature = "cognitiva-remote"))]
+    let update_files = Vec::new();
+    // If the elevated copy fails, only consider a limited recovery after
+    // verifying that both the original manifest digest and every originally
+    // listed file still match the pre-update baseline. No files are restored
+    // or deleted; partial updates remain pending for manual/verified repair.
+    let first_stage = (|| -> ResultType<()> {
+        run_cmds(
+            InstallCommands {
+                script: cmds,
+                files: update_files,
+            },
+            debug,
+            "update",
+        )?;
+        #[cfg(feature = "cognitiva-remote")]
+        if app_name == "CognitivaRemote" {
+            let verified = ownership_manifest::verify_installed_payload(
+                std::path::Path::new(&path),
+            )?;
+            log::info!(
+                "Cognitiva Remote updated payload matched manifest: {} files, {} bytes",
+                verified.files_verified,
+                verified.bytes_verified
+            );
+        }
+        Ok(())
+    })();
+    if let Err(error) = first_stage {
+        #[cfg(feature = "cognitiva-remote")]
+        if app_name == "CognitivaRemote" {
+            if let Some(ref previous_digest) = previous_baseline_digest {
+                match ownership_manifest::verified_installed_baseline_digest(
+                    std::path::Path::new(&path),
+                ) {
+                    Ok(ref digest) if digest == previous_digest => {
+                        // This does not clear UpdatePending or mark the update
+                        // successful. Reactivate only the previously running
+                        // service and UI of the still-intact old installation.
+                        let recovered = if !is_service_running || is_self_service_running() {
+                            true
+                        } else {
+                            run_cmds(
+                                "sc start CognitivaRemote || exit /b 29",
+                                debug,
+                                "restore_original_service",
+                            ).is_ok()
+                        };
+                        if recovered {
+                            log::warn!("Cognitiva update failed but the previous verified installation remains intact; original sessions may resume");
+                            allow_ui_restore.store(true, Ordering::SeqCst);
+                        } else {
+                            log::error!("Cognitiva previous files are intact, but the service could not be restarted");
+                        }
+                    }
+                    Ok(_) => log::error!("Cognitiva update failed; installed manifest changed, previous version cannot be safely resumed"),
+                    Err(verify_error) => log::error!("Cognitiva update failed and original baseline is no longer verified: {verify_error}"),
+                }
+            }
+        }
+        return Err(error);
+    }
 
+    // This second elevated handoff updates registry version metadata only
+    // after the file verification succeeds. A failure remains an error.
+    if !deferred_registry_update.is_empty() {
+        let checked_registry_commands = deferred_registry_update
+            .lines()
+            .map(|line| {
+                if line.trim_start().starts_with("reg add ") {
+                    format!("{line} || exit /b 25")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        // Do not mark the update as completed until every metadata write
+        // succeeded; failure to clear UpdatePending also remains an error.
+        // Restart the service only after verification and checked version
+        // metadata. If restart fails, keep UpdatePending=1 for recovery.
+        let restart = if deferred_service_restart.is_empty() {
+            String::new()
+        } else {
+            format!("{deferred_service_restart} || exit /b 28")
+        };
+        let checked_registry_commands = format!(
+            "{checked_registry_commands}\r\n{restart}\r\nreg delete {subkey} /v UpdatePending /f || exit /b 27\r\nreg delete {subkey} /v UpdatePreviousManifestSha256 /f > nul 2>&1"
+        );
+        run_cmds(checked_registry_commands, debug, "update_registry")?;
+    }
+
+    allow_ui_restore.store(true, Ordering::SeqCst);
     std::thread::sleep(std::time::Duration::from_millis(2000));
     log::info!("Update completed.");
 
@@ -4072,7 +4836,7 @@ pub fn handle_service_control() -> Option<std::process::ExitCode> {
 }
 
 fn service_control_command(operation: &str, exe: &str, installed_now: bool) -> ResultType<String> {
-    let app_name = crate::get_app_name();
+    let app_name = windows_service_name();
     let is_create = matches!(operation, "create-service" | "create-service-with-rollback");
     let legacy = match operation {
         "create-service" | "create-service-with-rollback" => get_create_service(exe),
@@ -4091,12 +4855,22 @@ fn service_control_command(operation: &str, exe: &str, installed_now: bool) -> R
             .to_str()
             .ok_or_else(|| anyhow!("Current executable path is not valid Unicode"))?;
         if !current.eq_ignore_ascii_case(exe) {
+            // The Cognitiva uninstall must not fall back to an unchecked
+            // sc stop/delete against a service with an unverified owner.
+            if cfg!(feature = "cognitiva-remote") && app_name == "CognitivaRemote" {
+                bail!("Cannot control Cognitiva service from a different executable");
+            }
             log::debug!("Keeping legacy service commands for a different installed executable");
             return Ok(legacy);
         }
     }
     validate_install_value(exe)?;
-    let executable_argument = if is_create {
+    let executable_argument = if is_create
+        || (operation == "remove"
+            && cfg!(feature = "cognitiva-remote")
+            && app_name == "CognitivaRemote")
+    {
+        // A Cognitiva removal must match the SCM binary path before stop/delete.
         format!(" \"{exe}\"")
     } else {
         String::new()
@@ -4137,14 +4911,14 @@ fn get_create_service(exe: &str) -> String {
     if stop {
         format!("
 if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" del /f /q \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\"
-", app_name = crate::get_app_name())
+", app_name = windows_service_name())
     } else {
         let exe = escape_nested_cmd_ampersands(exe);
         format!("
 sc create {app_name} binpath= \"\\\"{exe}\\\" --service\" start= auto DisplayName= \"{app_name} Service\"
 sc start {app_name}
 ",
-    app_name = crate::get_app_name())
+    app_name = windows_service_name())
     }
 }
 
@@ -4354,7 +5128,7 @@ fn get_uninstall_amyuni_idd() -> String {
 
 #[inline]
 pub fn is_self_service_running() -> bool {
-    is_service_running(&crate::get_app_name())
+    is_service_running(&windows_service_name())
 }
 
 pub fn is_service_running(service_name: &str) -> bool {
@@ -4366,7 +5140,7 @@ pub fn is_service_running(service_name: &str) -> bool {
 
 pub fn is_installed_daemon() -> bool {
     const SERVICE_QUERY_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-    let service_name = crate::get_app_name();
+    let service_name = windows_service_name();
     let service = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .and_then(|manager| manager.open_service(&service_name, ServiceAccess::QUERY_STATUS));
     match service {

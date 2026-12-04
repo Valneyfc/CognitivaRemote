@@ -19,7 +19,7 @@ g_build_date = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 
 # Replace the following links with your own in the custom arp properties.
 # https://learn.microsoft.com/en-us/windows/win32/msi/property-reference
-g_arpsystemcomponent = {
+BASE_ARP_PROPERTIES = {
     "Comments": {
         "msi": "ARPCOMMENTS",
         "t": "string",
@@ -38,6 +38,81 @@ g_arpsystemcomponent = {
         "v": "https://github.com/rustdesk/rustdesk",
     },
 }
+
+g_arpsystemcomponent = {
+    name: value.copy() for name, value in BASE_ARP_PROPERTIES.items()
+}
+
+
+COGNITIVA_ARP_LINKS = {
+    "Contact": "https://suporte.cognitivasoftware.com.br",
+    "HelpLink": "https://suporte.cognitivasoftware.com.br",
+    "ReadMe": "https://github.com/Valneyfc/CognitivaRemote",
+}
+
+
+def default_arp_properties(app_name):
+    """Return per-product MSI support links, retaining upstream attribution.
+
+    These are Windows Add/Remove Programs metadata, not software copyright,
+    the upstream project's repository, or a replacement for the AGPL license.
+    Callers may override values using the existing --custom-arp option.
+    """
+    properties = {name: value.copy() for name, value in BASE_ARP_PROPERTIES.items()}
+    if app_name == "CognitivaRemote":
+        for name, url in COGNITIVA_ARP_LINKS.items():
+            properties[name]["v"] = url
+    return properties
+
+
+COGNITIVA_ALLOWED_ARP_PROPERTIES = {
+    "ARPCOMMENTS",
+    "ARPCONTACT",
+    "ARPHELPLINK",
+    "ARPREADME",
+    "ARPURLINFOABOUT",
+    "ARPURLUPDATEINFO",
+}
+
+
+def validate_cognitiva_custom_arp(custom_arp):
+    """Keep the branded installer visible and normally removable.
+
+    Only well-known informational Add/Remove Programs properties are allowed.
+    Never accept registry InstallState overrides for the standalone product.
+    """
+    if not isinstance(custom_arp, dict):
+        return False
+    for key, entry in custom_arp.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            return False
+        if set(entry) != {"msi", "v"}:
+            return False
+        if (key not in ("Comments", "Contact", "HelpLink", "ReadMe",
+                        "InfoAbout", "UpdateInfo")
+                or entry["msi"] not in COGNITIVA_ALLOWED_ARP_PROPERTIES):
+            return False
+        expected = {
+            "Comments": "ARPCOMMENTS",
+            "Contact": "ARPCONTACT",
+            "HelpLink": "ARPHELPLINK",
+            "ReadMe": "ARPREADME",
+            "InfoAbout": "ARPURLINFOABOUT",
+            "UpdateInfo": "ARPURLUPDATEINFO",
+        }[key]
+        if entry["msi"] != expected:
+            return False
+        value = entry["v"]
+        if (not isinstance(value, str) or not value.strip()
+                or len(value) > 1024 or any(ord(ch) < 32 for ch in value)
+                or any(ch in value for ch in ("[", "]", "<", ">"))):
+            return False
+        # Protect the standard Cognitiva support identity from an accidental
+        # upstream or third-party redirect in published MSI metadata.
+        if key in COGNITIVA_ARP_LINKS and value != COGNITIVA_ARP_LINKS[key]:
+            return False
+    return True
+
 
 def default_revision_version():
     return int(datetime.datetime.now().timestamp() / 60)
@@ -81,7 +156,12 @@ def make_parser():
         help='Connection type, e.g. "incoming", "outgoing". Default is empty, means incoming-outgoing',
     )
     parser.add_argument(
-        "--app-name", type=str, default="RustDesk", help="The app name."
+        "--app-name", type=str, default="RustDesk",
+        help="Technical identity: executable, service and registry name."
+    )
+    parser.add_argument(
+        "--display-name", type=str, default=None,
+        help="Display-only name in Windows Programs and Features; defaults to --app-name."
     )
     parser.add_argument(
         "-v", "--version", type=str, default="", help="The app version."
@@ -181,11 +261,20 @@ def insert_components_between_tags(lines, index_start, app_name, dist_dir, templ
                 if condition:
                     condition_attr = f' Condition="{condition} = 1"'
 
+            # Generated file components need stable GUIDs too. Namespace by
+            # product and path relative to the distributable root, not by
+            # enumeration order (which varies with filesystem traversal).
+            component_identity = (
+                f"rustdesk-msi-generated-file/{app_name.casefold()}/"
+                f"{relative.casefold()}"
+            )
+            file_guid = uuid.uuid5(uuid.NAMESPACE_URL, component_identity)
+
             # Don't generate Component Id and File Id like 'Component_{idx}' and 'File_{idx}'
             # because it will cause error
             # "Error WIX0130	The primary key 'xxxx' is duplicated in table 'Directory'"
             to_insert_lines = f"""
-{indent}<Component Guid="{uuid.uuid4()}" {dir_attr}{condition_attr}>
+{indent}<Component Guid="{file_guid}" {dir_attr}{condition_attr}>
 {indent}{g_indent_unit}<File Source="{file_path.as_posix()}" KeyPath="yes" Checksum="yes"{disk_attr} />
 {indent}</Component>
 """
@@ -244,14 +333,29 @@ def put_app_exe_on_media2():
 def gen_pre_vars(args, dist_dir):
     def func(lines, index_start):
         upgrade_code = uuid.uuid5(uuid.NAMESPACE_OID, app_name + ".exe")
+        # Do not target the upstream RustDesk broker when customizing the MSI.
+        # Product names may contain spaces, but Windows process names cannot
+        # use the display name directly as a generated executable stem.
+        broker_executable_stem = re.sub(r"[^a-z0-9]", "", app_name.lower())
+        if not broker_executable_stem:
+            raise ValueError("Invalid product broker executable stem")
+        display_name = args.display_name
+        if display_name is None:
+            display_name = "Cognitiva Remote" if app_name == "CognitivaRemote" else app_name
+        if not display_name or any(char in display_name for char in '<>&"'):
+            raise ValueError("Invalid display name for WiX XML")
 
         indent = g_indent_unit * 1
         to_insert_lines = [
             f'{indent}<?define Version="{g_version}" ?>\n',
             f'{indent}<?define Manufacturer="{args.manufacturer}" ?>\n',
             f'{indent}<?define Product="{args.app_name}" ?>\n',
-            f'{indent}<?define Description="{args.app_name} Installer" ?>\n',
+            # The same technical service name is used by the Rust dispatcher.
+            f'{indent}<?define COGNITIVA_SERVICE_NAME="{args.app_name}" ?>\n',
+            f'{indent}<?define ProductDisplayName="{display_name}" ?>\n',
+            f'{indent}<?define Description="{display_name} Installer" ?>\n',
             f'{indent}<?define ProductLower="{args.app_name.lower()}" ?>\n',
+            f'{indent}<?define BrokerExecutableStem="{broker_executable_stem}" ?>\n',
             f'{indent}<?define RegKeyRoot=".$(var.ProductLower)" ?>\n',
             f'{indent}<?define RegKeyInstall="$(var.RegKeyRoot)\\Install" ?>\n',
             f'{indent}<?define BuildDir="{dist_dir}" ?>\n',
@@ -405,7 +509,14 @@ def gen_custom_ARPSYSTEMCOMPONENT(args, _dist_dir):
     ):
         print("ARPSYSTEMCOMPONENT is not allowed; native MSI ARP registration must remain visible.")
         return False
+    if args.app_name == "CognitivaRemote" and not validate_cognitiva_custom_arp(custom_arp):
+        print("Cognitiva MSI rejects unsafe or unrelated Add/Remove Programs properties.")
+        return False
 
+    # Reset in-process defaults before applying custom metadata, so a branded
+    # invocation cannot contaminate a later RustDesk invocation (or vice versa).
+    g_arpsystemcomponent.clear()
+    g_arpsystemcomponent.update(default_arp_properties(args.app_name))
     g_arpsystemcomponent.update(custom_arp)
 
     if not gen_native_arp_properties():
@@ -498,32 +609,69 @@ def init_global_vars(dist_dir, app_name, args):
 
 
 def update_license_file(app_name):
-    if app_name == "RustDesk":
-        return
-    license_file = Path(sys.argv[0]).parent.joinpath("Package/License.rtf")
-    with open(license_file, "r", encoding="utf-8") as f:
-        license_content = f.read()
-    license_content = license_content.replace("website rustdesk.com and other ", "")
-    license_content = license_content.replace("RustDesk", app_name)
-    license_content = re.sub(r"Purslane(?: Tech Pte\.)? Ltd", app_name, license_content, flags=re.IGNORECASE)
-    with open(license_file, "w", encoding="utf-8") as f:
-        f.write(license_content)
+    # Preserve third-party copyright, upstream notices, source links and
+    # license terms for every derivative, including Cognitiva Remote.
+    # Branding a product does not transfer the original authors' rights.
+    # Never rewrite Package/License.rtf in an installer preprocessor.
+    return
 
 
-def replace_component_guids_in_wxs():
-    langs_dir = Path(sys.argv[0]).parent.joinpath("Package")
-    for file_path in langs_dir.glob("**/*.wxs"):
+def replace_component_guids_in_wxs(app_name):
+    """Derive idempotent, product-scoped WiX component GUIDs.
+
+    A component's stable identity is its WiX Id plus relative source file.
+    Using the GUID found in the file is incorrect: subsequent preprocessing
+    would hash the previously generated GUID and change it on every run.
+    """
+    package_dir = Path(__file__).resolve().parent / "Package"
+    component_tag = re.compile(r"<Component\b[^>]*>")
+    component_id = re.compile(r'\bId="([^"]+)"')
+    component_guid = re.compile(r'\bGuid="([^"]+)"')
+
+    for file_path in package_dir.glob("**/*.wxs"):
+        relative_path = file_path.relative_to(package_dir).as_posix()
         with open(file_path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
+            content = f.read()
 
-        # <Component Id="Product.Registry.DefaultIcon" Guid="6DBF2690-0955-4C6A-940F-634DDA503F49">
-        for i, line in enumerate(lines):
-            match = re.search(r'Component.+Guid="([^"]+)"', line)
-            if match:
-                lines[i] = re.sub(r'Guid="[^"]+"', f'Guid="{uuid.uuid4()}"', line)
+        def rewrite_component(match):
+            tag = match.group(0)
+            guid_match = component_guid.search(tag)
+            if guid_match is None:
+                return tag
+            id_match = component_id.search(tag)
+            if id_match is None:
+                raise ValueError(
+                    f"Component with Guid but no Id in {relative_path}"
+                )
+            identity = (
+                f"rustdesk-branded-msi/{app_name.casefold()}/"
+                f"{relative_path.casefold()}/{id_match.group(1).casefold()}"
+            )
+            stable_guid = str(uuid.uuid5(uuid.NAMESPACE_URL, identity)).upper()
+            return (
+                tag[:guid_match.start(1)] + stable_guid
+                + tag[guid_match.end(1):]
+            )
 
-        with open(file_path, "w", encoding="utf-8") as f:
-            f.writelines(lines)
+        # Payload components inserted on an earlier invocation have no WiX Id
+        # and are regenerated by gen_auto_component() later in this script.
+        # Never try to rewrite those as authored components: doing so would
+        # fail on a second invocation of the preprocessor.
+        start_marker = "<!--$AutoComonentStart$-->"
+        end_marker = "<!--$AutoComponentEnd$-->"
+        if start_marker in content and end_marker in content:
+            start = content.index(start_marker)
+            end = content.index(end_marker, start) + len(end_marker)
+            updated = (
+                component_tag.sub(rewrite_component, content[:start])
+                + content[start:end]
+                + component_tag.sub(rewrite_component, content[end:])
+            )
+        else:
+            updated = component_tag.sub(rewrite_component, content)
+        if updated != content:
+            with open(file_path, "w", encoding="utf-8") as f:
+                f.write(updated)
 
 
 if __name__ == "__main__":
@@ -532,6 +680,32 @@ if __name__ == "__main__":
 
     app_name = args.app_name
     dist_dir = Path(sys.argv[0]).parent.joinpath(args.dist_dir).resolve()
+
+    # Guard a product-specific standalone MSI before prepare_resources() or
+    # any other operation can rewrite WiX files. The RustDesk core still
+    # contains shared install/service identities and is NOT ready to coexist.
+    normalized_product = re.sub(r"[^a-z0-9]", "", app_name.lower())
+    if normalized_product == "cognitivaremote":
+        if app_name != "CognitivaRemote":
+            parser.error(
+                "The Cognitiva MSI requires --app-name CognitivaRemote "
+                "(no spaces); use --display-name 'Cognitiva Remote' for UI."
+            )
+        if args.display_name not in (None, "Cognitiva Remote"):
+            parser.error("The Cognitiva MSI display name must be 'Cognitiva Remote'")
+        if args.manufacturer != "Cognitiva Software":
+            parser.error(
+                "The Cognitiva MSI requires --manufacturer 'Cognitiva Software'"
+            )
+        root = Path(__file__).resolve().parents[2]
+        preflight = root / "scripts" / "verify_cognitiva_msi_safety.py"
+        result = subprocess.run(
+            [sys.executable, str(preflight), "--root", str(root)],
+            check=False,
+        )
+        if result.returncode != 0:
+            print("Cognitiva Remote MSI preprocessing stopped: standalone identity is not ready.")
+            sys.exit(1)
 
     if not prepare_resources():
         sys.exit(-1)
@@ -545,7 +719,7 @@ if __name__ == "__main__":
         sys.exit(-1)
 
     if app_name != "RustDesk":
-        replace_component_guids_in_wxs()
+        replace_component_guids_in_wxs(app_name)
 
     if not gen_upgrade_info():
         sys.exit(-1)
